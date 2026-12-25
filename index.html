@@ -38,6 +38,7 @@ input[type=range]{width:100%;height:36px;accent-color:#97c459}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:0 12px}
 #toast{position:fixed;left:50%;top:calc(44px + env(safe-area-inset-top));transform:translateX(-50%);z-index:9;background:#efefef;color:#15181b;padding:8px 14px;border-radius:10px;font-size:15px}
 #toast:empty{display:none}
+#logText{width:100%;height:160px;margin-bottom:14px;background:#0b0d0e;color:#efefef;font:12px/1.4 monospace;-webkit-user-select:text;user-select:text}
 #turn{display:none}
 @media (orientation:portrait){#turn{display:block;position:fixed;left:16px;right:16px;bottom:calc(24px + env(safe-area-inset-bottom));text-align:center;color:#fac775;z-index:1}}
 </style>
@@ -65,6 +66,7 @@ input[type=range]{width:100%;height:36px;accent-color:#97c459}
 <div class="head"><h1>Nastavenia modelu</h1><button class="btn go" style="min-height:48px;font-size:16px" data-close>Hotovo</button></div>
 <div id="sform"></div>
 <button id="bCal" class="btn">Kalibrovať dotyk</button>
+<button id="bLog" class="btn">Skopírovať záznam pre Claude</button>
 <button id="bDisc" class="btn">Odpojiť jednotku</button>
 <button id="bDel" class="btn warn">Zmazať tento profil</button>
 </div></div>
@@ -136,7 +138,7 @@ async function pump() {
   while (ch && (hi.size || lo.size)) {
     const q = hi.size ? hi : lo, [k, b] = q.entries().next().value;
     q.delete(k);
-    try { await writeRaw(b); fails = 0; }
+    try { await writeRaw(b); fails = 0; note('>', b); }
     catch (_) {
       if (!ch) break;
       if (++fails >= 3) { drop(); break; }     // spojenie nereaguje: radšej ho ukončiť, jednotka potom zastaví motory
@@ -173,24 +175,30 @@ function setMotor(k, v) {
 const drag = {};
 function halt(k) { drag[k] = null; val[k] = 0; drawMotor(k); stopMotor(k); }
 function stopAll() { halt('A'); halt('B'); halt('C'); }
-function setLight(i, on) { lit[i] = on; drawLight(i); push(lo, 'L' + i, direct(LIGHT, 1 << i, on ? 100 : 0)); }
+function setLight(i, on) { lit[i] = on; touched.add(i); drawLight(i); push(lo, 'L' + i, direct(LIGHT, 1 << i, on ? 100 : 0)); }
 
 // po pripojení ešte raz potvrdí vypnutie všetkého, čo medzitým nikto nezapol
 function allOff() {
   if (!ch) return;
   for (const k of 'ABC') if (!val[k]) push(lo, k, direct(PORT[k], 0));
-  const mask = lit.reduce((m, on, i) => on ? m : m | 1 << i, 0);
+  const mask = lit.reduce((m, on, i) => on || touched.has(i) ? m : m | 1 << i, 0);
   if (mask) push(lo, 'off', direct(LIGHT, mask, 0));
 }
 // Jednotka po pripojení sama slabo rozsvieti svetlá a holé „vypnúť“ ignoruje. Zaberie až zapnúť a potom vypnúť.
 async function idle(c) { while (ch === c && (hi.size || lo.size || pumping)) await wait(20); }
+const touched = new Set();               // svetlá, ktoré už ovládal človek, nechá na pokoji
 async function darken(c) {
+  if (ch !== c) return;
   allOff(); await idle(c);
   for (const level of [100, 0]) {
     if (ch !== c) return;
-    lit.forEach((on, i) => { if (!on) push(lo, 'L' + i, direct(LIGHT, 1 << i, level)); });
-    await idle(c); await wait(150);
+    lit.forEach((on, i) => { if (!on && !touched.has(i)) push(lo, 'L' + i, direct(LIGHT, 1 << i, level)); });
+    await idle(c); await wait(600);
   }
+}
+const trace = []; let t0 = 0;
+function note(dir, b) {
+  if (trace.length < 160) trace.push(((performance.now() - t0) / 1000).toFixed(2) + ' ' + dir + ' ' + [...b].map(x => x.toString(16).padStart(2, '0')).join(' '));
 }
 let tick = 0;
 setInterval(() => {
@@ -200,7 +208,7 @@ setInterval(() => {
 }, 1000);
 
 function onNotify(e) {
-  const v = e.target.value, b = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+  const v = e.target.value, b = new Uint8Array(v.buffer, v.byteOffset, v.byteLength); note('<', b);
   if (b[2] === 1 && b[3] === 6 && b.length > 5) {
     const low = battery === null || battery >= 20;
     battery = b[5]; drawBattery();
@@ -246,7 +254,7 @@ async function connect(pick) {
     const c = await Promise.race([job, wait(12000).then(() => { throw new Error('timeout'); })]);
     if (id !== attempt) return;
     if (!dev.__bound) { dev.__bound = true; dev.addEventListener('gattserverdisconnected', () => { if (dev === device && ch) lost(); }); }
-    ch = c; fails = 0; leaving = false;
+    ch = c; fails = 0; leaving = false; touched.clear(); trace.length = 0; t0 = performance.now();
     hi.clear(); lo.clear();
     stopAll();
     lit.fill(false); render();
@@ -255,7 +263,7 @@ async function connect(pick) {
     push(lo, 'bat', [5, 0, 1, 6, 5]);
     $('link').hidden = true;
     awake(); maybeCal();
-    setTimeout(() => { darken(c); }, 500);
+    setTimeout(() => darken(c), 1500); setTimeout(() => darken(c), 6000);
   } catch (_) {
     if (id !== attempt) return;
     attempt++;
@@ -311,9 +319,10 @@ try {
 const wide = () => window.innerWidth > window.innerHeight;
 const panelOpen = () => [...document.querySelectorAll('.panel')].some(p => !p.hidden);
 const zone = (e, x0, y0, x1, y1, o) => zones.push({e, x0, y0, x1, y1, ...o});
+const vb = {x: 0, w: 680};                // kresba sa roztiahne do šírky displeja
 function geo() {
-  const b = svg.getBoundingClientRect(), k = Math.min(b.width / 680, b.height / 330) || 1;
-  return {k, x: b.left + (b.width - 680 * k) / 2, y: b.top + (b.height - 330 * k) / 2};
+  const b = svg.getBoundingClientRect(), k = Math.min(b.width / vb.w, b.height / 330) || 1;
+  return {k, x: b.left + (b.width - vb.w * k) / 2 - vb.x * k, y: b.top + (b.height - 330 * k) / 2};
 }
 function point(e) {
   const g = geo(), c = calib && wide() ? calib : {mx: 1, nx: 0, my: 1, ny: 0};
@@ -321,7 +330,7 @@ function point(e) {
 }
 const find = q => zones.find(z => q.x >= z.x0 && q.x <= z.x1 && q.y >= z.y0 && q.y <= z.y1);
 const held = new Map();
-const slide = (k, q) => setMotor(k, k !== 'C' ? (170 - q.y) / .66 : (q.x - CX) / CK);
+const slide = (k, q) => setMotor(k, k !== 'C' ? (MY - q.y) / MK : (q.x - CX) / CK);
 // na celom dokumente: posunutý dotyk môže byť nahlásený aj mimo kresby
 document.addEventListener('touchstart', e => { if (!panelOpen()) e.preventDefault(); }, {passive: false});
 document.addEventListener('pointerdown', e => {
@@ -380,10 +389,14 @@ function diag() {
   const v = window.visualViewport, n = x => Math.round(x * 100) / 100, c = calib;
   return 'Údaje o dotyku: ' + [window.innerWidth + '×' + window.innerHeight, 'obrazovka ' + screen.width + '×' + screen.height, v ? 'mierka ' + n(v.scale) + ' (' + n(v.width) + '; ' + n(v.offsetLeft) + '/' + n(v.offsetTop) + ')' : '', c ? 'oprava ' + n(c.mx) + '/' + n(c.nx) + ', ' + n(c.my) + '/' + n(c.ny) : 'bez opravy'].filter(Boolean).join(', ');
 }
-function fit() { window.scrollTo(0, 0); const st = $('stage').style; st.width = window.innerWidth + 'px'; st.height = window.innerHeight + 'px'; }
+function fit() { window.scrollTo(0, 0); const st = $('stage').style; st.width = window.innerWidth + 'px'; st.height = window.innerHeight + 'px';
+  const w = Math.round(clamp(330 * (window.innerWidth - 8) / (window.innerHeight - 4), 680, 820));
+  svg.setAttribute('viewBox', `${340 - w / 2} 0 ${w} 330`);
+  if (w !== vb.w) { vb.w = w; vb.x = 340 - w / 2; if (drawn) { if (cal) drawCal('Ťukni na stred krížika'); else render(); } }
+}
+let drawn = false;
 ['resize', 'orientationchange'].forEach(n => window.addEventListener(n, () => { fit(); setTimeout(fit, 350); setTimeout(fit, 900); setTimeout(maybeCal, 1000); }));
 window.addEventListener('scroll', () => { if (window.scrollX || window.scrollY) window.scrollTo(0, 0); });
-fit();
 function press(e, fn) {
   e.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); fn(); } });
 }
@@ -400,45 +413,49 @@ function redButton(x, y, w, h, s, name, size, fn, z) {
   press(b, fn);
   zone(b, ...z, {press: fn});
 }
-const CX = 297, CK = 1.36;   // stred a dĺžka dráhy posuvníka C
+const CX = 340, CK = 1.76, MY = 191, MK = .98;   // stred a dĺžka dráhy posuvníkov
 const knob = {}, bulb = [];
 let batFill, offline;
 
 function render() {
   const p = prof(), left = p.flip ? 'B' : 'A', right = p.flip ? 'A' : 'B';
   svg.innerHTML = DEFS; zones = [];
+  const X0 = vb.x, X1 = vb.x + vb.w, xl = X0 + 46, xr = X1 - 46;
   // horná lišta
   const pr = el('g', {role: 'button', tabindex: 0, 'aria-label': 'Profil ' + p.name}, svg);
-  rect(pr, 14, 4, 230, 36, 8, 'transparent');
-  label(pr, 24, 28, 16, '#EFEFEF', p.name + ' ▾', 210, 'start');
-  const goP = () => { stopAll(); openProfiles(); }; tap(pr, goP); zone(pr, 0, 0, 245, 42, {tap: goP});
+  rect(pr, X0 + 6, 4, 230, 36, 8, 'transparent');
+  label(pr, X0 + 10, 28, 16, '#EFEFEF', p.name + ' ▾', 210, 'start');
+  const goP = () => { stopAll(); openProfiles(); }; tap(pr, goP); zone(pr, X0 - 60, 0, X0 + 245, 42, {tap: goP});
   offline = el('g', {role: 'button', tabindex: 0, 'aria-label': 'Nepripojené, pripojiť'}, svg);
   rect(offline, 400, 8, 132, 28, 8, '#501313', {stroke: '#E24B4A'});
   label(offline, 466, 27, 13, '#FCEBEB', 'Nepripojené');
   const goL = () => { showLink('Pripoj jednotku', 'Stlač zelené tlačidlo na jednotke a ťukni na Pripojiť.'); }; tap(offline, goL); if (!ch) zone(offline, 395, 0, 540, 41, {tap: goL});
   offline.style.display = ch ? 'none' : '';
   const bt = el('g', {role: 'button', tabindex: 0, 'aria-label': 'Batéria'}, svg);
-  rect(bt, 558, 4, 54, 36, 8, 'transparent');
-  rect(bt, 568, 15, 32, 16, 4, 'none', {stroke: '#D1D1D1', 'stroke-width': 1.6});
-  rect(bt, 601.5, 19.5, 3, 7, 1.5, '#D1D1D1');
-  batFill = rect(bt, 571, 18, 0, 10, 2, '#97C459');
-  const goB = () => toast(battery === null ? 'Stav batérie zatiaľ nepoznám' : 'Batéria ' + battery + ' %'); tap(bt, goB); zone(bt, 545, 0, 610, 42, {tap: goB});
+  rect(bt, X1 - 122, 4, 54, 36, 8, 'transparent');
+  rect(bt, X1 - 112, 15, 32, 16, 4, 'none', {stroke: '#D1D1D1', 'stroke-width': 1.6});
+  rect(bt, X1 - 78.5, 19.5, 3, 7, 1.5, '#D1D1D1');
+  batFill = rect(bt, X1 - 109, 18, 0, 10, 2, '#97C459');
+  const goB = () => toast(battery === null ? 'Stav batérie zatiaľ nepoznám' : 'Batéria ' + battery + ' %'); tap(bt, goB); zone(bt, X1 - 135, 0, X1 - 70, 42, {tap: goB});
   const st = el('g', {role: 'button', tabindex: 0, 'aria-label': 'Nastavenia'}, svg);
-  rect(st, 618, 2, 46, 40, 8, 'transparent');
-  el('circle', {cx: 641, cy: 23, r: 6.5, fill: 'none', stroke: '#D1D1D1', 'stroke-width': 3}, st);
-  el('circle', {cx: 641, cy: 23, r: 10, fill: 'none', stroke: '#D1D1D1', 'stroke-width': 4, 'stroke-dasharray': '3.927 3.927'}, st);
-  const goS = () => { stopAll(); openSettings(); }; tap(st, goS); zone(st, 611, 0, 680, 42, {tap: goS});
+  rect(st, X1 - 56, 2, 46, 40, 8, 'transparent');
+  el('circle', {cx: X1 - 33, cy: 23, r: 6.5, fill: 'none', stroke: '#D1D1D1', 'stroke-width': 3}, st);
+  el('circle', {cx: X1 - 33, cy: 23, r: 10, fill: 'none', stroke: '#D1D1D1', 'stroke-width': 4, 'stroke-dasharray': '3.927 3.927'}, st);
+  const goS = () => { stopAll(); openSettings(); }; tap(st, goS); zone(st, X1 - 69, 0, X1 + 60, 42, {tap: goS});
   // prepojenia
+  const mid = (xl + 40 + 256) / 2, gap = 37 + (vb.w - 680) * .1, R = 32, F = 132, B = 226;
   const w = el('g', {fill: 'none', 'stroke-width': 2, stroke: '#878787'}, svg);
-  el('path', {d: 'M148 97V92H272V106M205 118H250V122H289V110M532 97V92H408V106M475 118H430V122H391V110M177 192H252V256H270M503 192H428V256H410'}, w);
-  el('path', {d: 'M101 243H246', stroke: COLORS[left].mid}, w);
-  el('path', {d: 'M579 243H434', stroke: COLORS[right].mid}, w);
+  for (const m of [0, 1]) {
+    const X = v => m ? 680 - v : v;        // pravá strana je zrkadlo ľavej
+    el('path', {d: `M${X(mid - gap)} ${F}V92H${X(272)}V106M${X(mid + gap)} ${F}H${X(253)}V122H${X(289)}V110M${X(mid)} ${B}H${X(253)}V256H${X(270)}`}, w);
+    el('path', {d: `M${X(xl + 40)} 289H${X(230)}V243H${X(246)}`, stroke: COLORS[m ? right : left].mid}, w);
+  }
   drawHub(left, right);
-  buildMotor(left, 65); buildMotor(right, 615); buildMotor('C', 0);
+  buildMotor(left, xl); buildMotor(right, xr); buildMotor('C', 0);
   // svetlá: pri otočenej jednotke je poradie zrkadlové
   const order = p.flip ? [3, 2, 1, 0, 5, 4] : [0, 1, 2, 3, 4, 5];
-  [[148, 118, 272, 108], [205, 118, 289, 108], [475, 118, 391, 108], [532, 118, 408, 108], [177, 192, 272, 256], [503, 192, 408, 256]]
-    .forEach((q, n) => buildLight(order[n], q));
+  [[mid - gap, F, 272, 108], [mid + gap, F, 289, 108], [680 - mid - gap, F, 391, 108], [680 - mid + gap, F, 408, 108], [mid, B, 272, 256], [680 - mid, B, 408, 256]]
+    .forEach((q, n) => buildLight(order[n], q, R));
   redButton(240, 273, 200, 41, 'STOP všetko', 'Stop všetko', 17, stopAll, [225, 266, 455, 345]);
   drawBattery();
 }
@@ -460,48 +477,49 @@ function drawHub(left, right) {
 }
 function buildMotor(k, x) {
   const v = k !== 'C', s = prof().motors[k], c = COLORS[k];
-  if (v) label(svg, x, 66, 15, c.light, s.name, 100); else label(svg, CX, 36, 15, c.light, s.name, 100);
+  if (v) label(svg, x, 57, 15, c.light, s.name, 88); else label(svg, CX, 36, 15, c.light, s.name, 100);
   const g = el('g', {role: 'slider', tabindex: 0, 'aria-label': s.name, 'aria-valuemin': -100, 'aria-valuemax': 100, 'aria-orientation': v ? 'vertical' : 'horizontal'}, svg);
   g.style.touchAction = 'none';
   if (v) {
-    rect(g, x - 36, 78, 72, 184, 12, '#24282B', {stroke: '#4A4E52'}); rect(g, x - 6, 96, 12, 148, 6, '#08090A', {stroke: '#5E5E5E', 'stroke-width': .8});
-    for (let i = 0; i < 9; i++) [-26, 16].forEach(o => rect(g, x + o, 103.5 + i * 16.5, 10, i === 4 ? 2 : 1, 0, i === 4 ? '#EFEFEF' : '#878787'));
+    rect(g, x - 40, 64, 80, 254, 12, '#24282B', {stroke: '#4A4E52'}); rect(g, x - 7, 80, 14, 222, 7, '#08090A', {stroke: '#5E5E5E', 'stroke-width': .8});
+    for (let i = 0; i < 9; i++) [-30, 19].forEach(o => rect(g, x + o, MY - .5 + (i - 4) * MK * 25, 11, i === 4 ? 2 : 1, 0, i === 4 ? '#EFEFEF' : '#878787'));
   } else {
-    rect(g, 126, 44, 342, 40, 12, '#24282B', {stroke: '#4A4E52'}); rect(g, 142, 58, 310, 12, 6, '#08090A', {stroke: '#5E5E5E', 'stroke-width': .8});
+    rect(g, 120, 44, 440, 40, 12, '#24282B', {stroke: '#4A4E52'}); rect(g, 134, 58, 412, 12, 6, '#08090A', {stroke: '#5E5E5E', 'stroke-width': .8});
     for (let i = 0; i < 9; i++) [47, 74].forEach(y => rect(g, CX - .5 + (i - 4) * CK * 25, y, i === 4 ? 2 : 1, 7, 0, i === 4 ? '#EFEFEF' : '#878787'));
   }
-  const w = v ? 60 : 54, h = 32, t = el('g', {}, g);
+  const w = v ? 68 : 56, h = v ? 38 : 32, t = el('g', {}, g);
   rect(t, -w / 2, -h / 2 + 5, w, h, 8, c.edge); rect(t, -w / 2, -h / 2, w, h, 8, `url(#g${k})`); rect(t, -w / 2 + 5, -h / 2 + 3, w - 10, 5, 2.5, '#FFFFFF', {opacity: .35});
   knob[k] = {g, t, n: label(t, 0, 6, 15, '#FFFFFF', '0'), x, v};
   drawMotor(k);
-  if (v) zone(g, x < 340 ? -40 : 562, 72, x < 340 ? 118 : 720, 266, {k}); else zone(g, 116, 40, 475, 89, {k});
+  if (v) zone(g, x < 340 ? x - 110 : x - 50, 43, x < 340 ? x + 50 : x + 110, 350, {k}); else zone(g, 106, 41, 574, 91, {k});
   g.addEventListener('keydown', e => {
     const d = {ArrowUp: 10, ArrowRight: 10, ArrowDown: -10, ArrowLeft: -10}[e.key];
     if (d) { e.preventDefault(); setMotor(k, val[k] + d); }
   });
-  if (v) redButton(x - 36, 272, 72, 38, 'STOP', 'Stop ' + s.name, 15, () => halt(k), x < 340 ? [-40, 267, 118, 345] : [562, 267, 720, 345]); else redButton(480, 45, 68, 34, 'STOP', 'Stop ' + s.name, 15, () => halt(k), [476, 41, 560, 89]);
 }
 function drawMotor(k) {
   const o = knob[k]; if (!o) return;
   const v = val[k];
-  o.t.setAttribute('transform', o.v ? `translate(${o.x} ${170 - v * .66})` : `translate(${CX + v * CK} 62)`);
+  o.t.setAttribute('transform', o.v ? `translate(${o.x} ${MY - v * MK})` : `translate(${CX + v * CK} 62)`);
   o.n.textContent = v; o.g.setAttribute('aria-valuenow', v);
 }
-function buildLight(i, [x, y, sx, sy]) {
+const BULB = 'M-6.2 5.2A10 10 0 1 1 6.2 5.2C4.6 6.6 4 8 4 9.6H-4C-4 8-4.6 6.6-6.2 5.2Z';
+function buildLight(i, [x, y, sx, sy], R) {
   const name = prof().lights[i];
   const glow = el('circle', {cx: sx, cy: sy, r: 9, fill: '#FAC775', opacity: .45}, svg), dot = el('circle', {cx: sx, cy: sy, r: 4.5, stroke: '#2C2C2C'}, svg);
   const g = el('g', {role: 'button', tabindex: 0, class: 'press', 'aria-label': name, 'data-light': i}, svg);
-  el('circle', {cx: x, cy: y, r: 28, fill: 'transparent'}, g);
-  el('circle', {cx: x, cy: y + 5, r: 22, fill: '#08090A'}, g);
-  const c = el('g', {class: 'cap'}, g), cap = el('circle', {cx: x, cy: y, r: 22}, c), num = label(c, x, y + 6, 17, '#EFEFEF', i + 1);
-  label(g, x, y + 42, 12, '#D1D1D1', name, 54);
-  bulb[i] = {g, cap, num, glow, dot};
+  el('circle', {cx: x, cy: y + 5, r: R, fill: '#08090A'}, g);
+  const c = el('g', {class: 'cap'}, g), cap = el('circle', {cx: x, cy: y, r: R}, c);
+  const ico = el('g', {transform: `translate(${x} ${y - 1}) scale(1.25)`, 'stroke-width': 1.8, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'}, c);
+  el('path', {d: BULB}, ico); el('path', {d: 'M-3.6 12.6H3.6M-2 15.4H2', fill: 'none'}, ico);
+  label(g, x, y + R + 19, 13, '#D1D1D1', name, 70);
+  bulb[i] = {g, cap, ico, glow, dot};
   drawLight(i);
-  const flip = () => setLight(i, !lit[i]); press(g, flip); zone(g, x - 28, y - 28, x + 28, y + 46, {press: flip});
+  const flip = () => setLight(i, !lit[i]); press(g, flip); zone(g, x - R - 5, y - R - 6, x + R + 5, y + R + 20, {press: flip});
 }
 function drawLight(i) {
   const b = bulb[i], o = lit[i]; if (!b) return;
-  b.cap.setAttribute('fill', o ? 'url(#gOn)' : 'url(#gOff)'); b.num.setAttribute('fill', o ? '#412402' : '#EFEFEF');
+  b.cap.setAttribute('fill', o ? 'url(#gOn)' : 'url(#gOff)'); b.ico.setAttribute('stroke', o ? '#412402' : '#EFEFEF'); b.ico.setAttribute('fill', o ? '#FFF6DC' : 'none');
   b.dot.setAttribute('fill', o ? '#FFF6DC' : '#1B1E20'); b.glow.setAttribute('visibility', o ? 'visible' : 'hidden');
   b.g.setAttribute('aria-pressed', o);
 }
@@ -570,6 +588,11 @@ $('bNew').addEventListener('click', () => {
   store.list.push(newProfile('Môj model ' + store.list.length)); store.cur = store.list.length - 1;
   save(); render(); $('profiles').hidden = true; openSettings();
 });
+$('bLog').addEventListener('click', async () => {
+  const t = 'ZÁZNAM\n' + diag() + '\n' + trace.join('\n');
+  try { await navigator.clipboard.writeText(t); toast('Záznam je skopírovaný'); }
+  catch (_) { let a = $('logText'); if (!a) { a = document.createElement('textarea'); a.id = 'logText'; a.readOnly = true; $('bLog').after(a); } a.value = t; a.select(); toast('Skopíruj text ručne'); }
+});
 $('bCal').addEventListener('click', startCalib);
 $('bDisc').addEventListener('click', () => { $('settings').hidden = true; render(); goodbye(); });
 document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => { b.closest('.panel').hidden = true; render(); }));
@@ -580,7 +603,7 @@ document.addEventListener('touchstart', () => {}, {passive: true});
 document.addEventListener('gesturestart', e => e.preventDefault());
 document.addEventListener('contextmenu', e => e.preventDefault());
 
-render();
+fit(); drawn = true; render();
 if (!navigator.bluetooth) showLink('Tu Bluetooth nefunguje', 'Otvor túto stránku v aplikácii Bluefy. Safari ani Chrome na iPhone sa k jednotke nepripoja.');
 </script>
 </body>
