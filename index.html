@@ -31,6 +31,7 @@ p{margin:0 0 14px;color:#b9bec1;font-size:15px}
 label{display:block;font-size:14px;color:#d1d1d1}
 label.chk{display:flex;align-items:center;gap:10px;min-height:44px;font-size:16px}
 input[type=text]{font:inherit;width:100%;min-height:44px;margin:4px 0 10px;padding:8px 10px;border-radius:9px;border:1px solid #5e5e5e;background:#0b0d0e;color:#efefef;-webkit-user-select:text;user-select:text}
+select{font:inherit;width:100%;min-height:44px;margin:4px 0 6px;padding:8px 10px;border-radius:9px;border:1px solid #5e5e5e;background:#0b0d0e;color:#efefef}
 input[type=checkbox]{width:24px;height:24px;accent-color:#97c459;flex:none}
 input[type=range]{width:100%;height:36px;accent-color:#97c459}
 .head{display:flex;gap:12px;align-items:center;justify-content:space-between}
@@ -84,9 +85,10 @@ const COLORS = {
   B: {light: '#F0997B', mid: '#D85A30', edge: '#4A1B0C', ink: '#712B13'},
   C: {light: '#5DCAA5', mid: '#1D9E75', edge: '#04342C', ink: '#04342C'}
 };
+const PERIOD = {slow: 1400, fast: 500};   // blikanie: trvanie jedného cyklu v ms
 function newProfile(name) {
   const m = k => ({name: 'Motor ' + k, max: 100, rev: false, spring: false});
-  return {name, flip: false, link: false, motors: {A: m('A'), B: m('B'), C: m('C')}, lights: [1, 2, 3, 4, 5, 6].map(i => 'Svetlo ' + i)};
+  return {name, flip: false, link: false, motors: {A: m('A'), B: m('B'), C: m('C')}, lights: [1, 2, 3, 4, 5, 6].map(i => 'Svetlo ' + i), lamp: [0, 0, 0, 0, 0, 0].map(() => ({bright: 100, mode: 'on', fade: false}))};
 }
 const text = (v, max, def) => typeof v === 'string' && v.trim() ? v.slice(0, max) : def;
 function clean(raw) {
@@ -98,6 +100,10 @@ function clean(raw) {
     if (!s) continue;
     p.motors[k] = {name: text(s.name, 12, 'Motor ' + k), max: clamp(Math.round(+s.max) || 100, 20, 100), rev: s.rev === true, spring: s.spring === true};
   }
+  p.lamp = p.lamp.map((d, i) => {
+    const o = (raw.lamp && raw.lamp[i]) || d;
+    return {bright: clamp(Math.round(+o.bright) || 100, 5, 100), mode: PERIOD[o.mode] ? o.mode : 'on', fade: o.fade === true};
+  });
   p.lights = p.lights.map((d, i) => text(raw.lights && raw.lights[i], 10, d));
   return p;
 }
@@ -135,10 +141,14 @@ function writeRaw(bytes) {
 async function pump() {
   if (pumping) return;
   pumping = true;
-  while (ch && (hi.size || lo.size)) {
-    const q = hi.size ? hi : lo, [k, b] = q.entries().next().value;
-    q.delete(k);
-    try { await writeRaw(b); fails = 0; note('>', b); }
+  let turn = false;                        // striedanie, aby ťahanie motora nezablokovalo blikanie
+  while (ch) {
+    const lamp = !hi.size && (!lo.size || turn) ? nextLamp() : null;
+    const q = lamp ? null : hi.size ? hi : lo.size ? lo : null;
+    if (!lamp && !q) break;
+    let k, b;
+    if (lamp) { b = lamp.bytes; turn = false; } else { [k, b] = q.entries().next().value; q.delete(k); turn = q === lo; }
+    try { await writeRaw(b); fails = 0; note('>', b); if (lamp) lamp.done(); }
     catch (_) {
       if (!ch) break;
       if (++fails >= 3) { drop(); break; }     // spojenie nereaguje: radšej ho ukončiť, jednotka potom zastaví motory
@@ -176,7 +186,38 @@ function setMotor(k, v) {
 const drag = {};
 function halt(k) { for (const m of pair(k)) { drag[m] = null; val[m] = 0; drawMotor(m); stopMotor(m); } }
 function stopAll() { halt('A'); halt('B'); halt('C'); }
-function setLight(i, on) { lit[i] = on; touched.add(i); drawLight(i); push(lo, 'L' + i, direct(LIGHT, 1 << i, on ? 100 : 0)); }
+// Svetlá: glow = priebeh rozsvietenia 0..1, sent = jas, ktorý jednotka naposledy potvrdila
+const glow = [0, 0, 0, 0, 0, 0], sent = [0, 0, 0, 0, 0, 0], beat = {slow: 0, fast: 0};
+const level = i => { const x = glow[i]; return x <= 0 ? 0 : Math.max(1, Math.round(prof().lamp[i].bright * x * x)); };
+function nextLamp() {
+  if (leaving) return null;
+  const groups = new Map();                // svetlá s rovnakým jasom idú jedným príkazom, blikajú teda naraz
+  for (let i = 0; i < 6; i++) if (touched.has(i)) { const v = level(i); if (v !== sent[i]) groups.set(v, (groups.get(v) || 0) | 1 << i); }
+  if (!groups.size) return null;
+  const [v, mask] = groups.entries().next().value;
+  return {bytes: direct(LIGHT, mask, v), done() { for (let i = 0; i < 6; i++) if (mask & 1 << i) sent[i] = v; }};
+}
+let lastStep = performance.now();
+function stepLights() {
+  const now = performance.now(), dt = Math.min(200, now - lastStep); lastStep = now;
+  for (let i = 0; i < 6; i++) {
+    const c = prof().lamp[i], T = PERIOD[c.mode];
+    const want = lit[i] && (!T || (now - beat[c.mode]) % T < T / 2) ? 1 : 0;
+    if (glow[i] === want) continue;
+    const step = c.fade ? dt / (T ? Math.min(600, T * .45) : 700) : 1;
+    glow[i] = want ? Math.min(1, glow[i] + step) : Math.max(0, glow[i] - step);
+    drawGlow(i);
+  }
+  if (ch && !pumping && !leaving && [0, 1, 2, 3, 4, 5].some(i => touched.has(i) && level(i) !== sent[i])) pump();
+}
+setInterval(stepLights, 50);
+function setLight(i, on) {
+  const m = prof().lamp[i].mode;
+  if (on && PERIOD[m] && !lit.some((o, j) => o && prof().lamp[j].mode === m)) beat[m] = performance.now(); // prvé svetlo určí takt, ďalšie sa pridajú
+  lit[i] = on;
+  if (!touched.has(i)) { touched.add(i); sent[i] = -1; lo.delete('L' + i); }
+  drawLight(i); stepLights();
+}
 
 // po pripojení ešte raz potvrdí vypnutie všetkého, čo medzitým nikto nezapol
 function allOff() {
@@ -218,7 +259,7 @@ function onNotify(e) {
 }
 function lost() {
   ch = null; hi.clear(); lo.clear(); battery = null; attempt++;
-  stopAll(); lit.fill(false); render();
+  stopAll(); lit.fill(false); glow.fill(0); render();
   showLink(leaving ? 'Odpojené' : 'Spojenie sa prerušilo', leaving ? 'Jednotku môžeš vypnúť alebo znova pripojiť.' : 'Motory sa o pár sekúnd zastavia samy. Stlač zelené tlačidlo na jednotke a ťukni na Pripojiť.');
   leaving = false;
 }
@@ -255,7 +296,7 @@ async function connect(pick) {
     const c = await Promise.race([job, wait(12000).then(() => { throw new Error('timeout'); })]);
     if (id !== attempt) return;
     if (!dev.__bound) { dev.__bound = true; dev.addEventListener('gattserverdisconnected', () => { if (dev === device && ch) lost(); }); }
-    ch = c; fails = 0; leaving = false; touched.clear(); trace.length = 0; t0 = performance.now();
+    ch = c; fails = 0; leaving = false; touched.clear(); glow.fill(0); sent.fill(0); trace.length = 0; t0 = performance.now();
     hi.clear(); lo.clear();
     stopAll();
     lit.fill(false); render();
@@ -539,8 +580,11 @@ function buildLight(i, [x, y, sx, sy], R) {
 function drawLight(i) {
   const b = bulb[i], o = lit[i]; if (!b) return;
   b.cap.setAttribute('fill', o ? 'url(#gOn)' : 'url(#gOff)'); b.ico.setAttribute('stroke', o ? '#412402' : '#EFEFEF'); b.ico.setAttribute('fill', o ? '#FFF6DC' : 'none');
-  b.dot.setAttribute('fill', o ? '#FFF6DC' : '#1B1E20'); b.glow.setAttribute('visibility', o ? 'visible' : 'hidden');
-  b.g.setAttribute('aria-pressed', o);
+  b.g.setAttribute('aria-pressed', o); drawGlow(i);
+}
+function drawGlow(i) {                     // zásuvka na jednotke ukazuje skutočný stav vrátane blikania
+  const b = bulb[i], x = glow[i]; if (!b) return;
+  b.dot.setAttribute('fill', x > .3 ? '#FFF6DC' : '#1B1E20'); b.glow.setAttribute('opacity', .55 * x);
 }
 function drawBattery() {
   batFill.setAttribute('width', battery === null ? 0 : Math.max(2, 26 * clamp(battery, 0, 100) / 100));
@@ -590,8 +634,22 @@ function openSettings() {
     check(c, 'Po pustení na nulu', m.spring, v => { m.spring = v; });
   }
   add(f, 'h2', '', 'Svetlá');
-  const lg = add(f, 'div', 'card grid');
-  p.lights.forEach((s, i) => field(lg, 'Názov svetla ' + (i + 1), s, 10, v => { p.lights[i] = v || 'Svetlo ' + (i + 1); }));
+  add(f, 'p', '', 'Zapni svetlo na ovládači a zmeny tu uvidíš hneď na modeli.');
+  const lg = add(f, 'div', 'grid');
+  p.lights.forEach((s, i) => {
+    const o = p.lamp[i], c = add(lg, 'div', 'card');
+    field(c, 'Názov svetla ' + (i + 1), s, 10, v => { p.lights[i] = v || 'Svetlo ' + (i + 1); });
+    const l = add(c, 'label', '', 'Jas: '), n = add(l, 'span', '', o.bright + ' %'), g = add(l, 'input');
+    g.type = 'range'; g.min = 5; g.max = 100; g.step = 5; g.value = o.bright;
+    g.addEventListener('input', () => { o.bright = +g.value; n.textContent = o.bright + ' %'; save(); });
+    const m = add(c, 'label', '', 'Režim'), e = add(m, 'select');
+    for (const [v, t] of [['on', 'Svieti'], ['slow', 'Bliká pomaly'], ['fast', 'Bliká rýchlo']]) e.add(new Option(t, v));
+    e.value = o.mode;
+    e.addEventListener('change', () => { o.mode = e.value; save(); });
+    check(c, 'Plynulo', o.fade, v => { o.fade = v; });
+  });
+  const same = add(f, 'button', 'btn', 'Nastaviť všetky svetlá ako svetlo 1');
+  same.addEventListener('click', () => { p.lamp = p.lamp.map(() => ({...p.lamp[0]})); save(); const y = $('settings').scrollTop; openSettings(); $('settings').scrollTop = y; toast('Všetky svetlá sú nastavené rovnako'); });
   add(f, 'p', '', diag());
   $('bDel').hidden = store.list.length < 2; resetDel();
   $('bDisc').hidden = !ch;
