@@ -2,281 +2,495 @@
 <html lang="sk">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Test jednotky</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>LEGO ovládač</title>
 <style>
 :root{color-scheme:dark}
-*{box-sizing:border-box}
-body{margin:0;padding:16px 16px 96px;background:#15181b;color:#efefef;font:16px/1.45 -apple-system,system-ui,sans-serif;-webkit-user-select:none;user-select:none}
-main{max-width:560px;margin:auto}
-h1{font-size:22px;margin:0 0 4px}
-h2{font-size:17px;margin:0 0 6px}
-p{margin:0 0 10px;color:#b9bec1;font-size:14px}
-section{background:#1f2326;border:1px solid #3a3f43;border-radius:14px;padding:14px;margin-top:14px}
-button,select{font:inherit;color:#fff;border:0;border-radius:10px;min-height:46px;padding:8px 12px;background:#4a4e52;box-shadow:0 4px 0 #0b0d0e;touch-action:manipulation}
-button:active{transform:translateY(3px);box-shadow:0 1px 0 #0b0d0e}
-select{width:100%;box-shadow:none;background:#2c3034}
-.row{display:grid;grid-template-columns:52px 1fr 1fr 1.6fr;gap:8px;align-items:center;margin-bottom:12px}
-.light{grid-template-columns:1fr 1.6fr}
-.on{background:#fac775;color:#412402}
-.blue{background:#185fa5}.orange{background:#b0441f}.green{background:#0f6e56}
-.wide{width:100%}
-#stop{position:fixed;left:16px;right:16px;bottom:max(16px,env(safe-area-inset-bottom));background:#c93534;font-weight:600;font-size:18px;min-height:56px;z-index:2}
-#status{font-weight:600;color:#fac775}
-#log{height:190px;overflow:auto;background:#0b0d0e;border-radius:8px;padding:8px;font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-word;-webkit-user-select:text;user-select:text}
-#out{width:100%;height:180px;margin-top:10px;background:#0b0d0e;color:#efefef;border:1px solid #3a3f43;border-radius:8px;padding:8px;font:13px/1.5 ui-monospace,Menlo,monospace;-webkit-user-select:text;user-select:text}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;background:#15181b;color:#efefef;font:16px/1.4 -apple-system,system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#stage{position:fixed;inset:0;padding:env(safe-area-inset-top) max(6px,env(safe-area-inset-right)) max(4px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));touch-action:none}
+#ui{display:block;width:100%;height:100%}
+#ui text{pointer-events:none}
+#ui [role]{cursor:pointer}
+#ui .cap{transition:transform .06s}
+#ui .press:active .cap{transform:translateY(4px)}
+.panel{position:fixed;inset:0;z-index:5;background:rgba(10,12,13,.94);overflow:auto;-webkit-overflow-scrolling:touch;padding:calc(14px + env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+.panel[hidden]{display:none}
+.box{max-width:640px;margin:auto}
+#link{display:grid;place-items:center;text-align:center}
+#link[hidden]{display:none}
+h1{font-size:22px;margin:0 0 6px}
+h2{font-size:17px;margin:20px 0 8px}
+p{margin:0 0 14px;color:#b9bec1;font-size:15px}
+.btn{font:inherit;color:#fff;border:0;border-radius:12px;min-height:48px;padding:10px 18px;background:#4a4e52;box-shadow:0 5px 0 #08090a;touch-action:manipulation;margin:0 0 14px;width:100%}
+.btn:active{transform:translateY(4px);box-shadow:0 1px 0 #08090a}
+.go{background:#16825f;font-size:20px;min-height:64px}
+.warn{background:#a32d2d}
+.cur{outline:2px solid #97c459}
+.card{background:#1f2326;border:1px solid #3a3f43;border-radius:14px;padding:12px;margin-bottom:12px}
+label{display:block;font-size:14px;color:#d1d1d1}
+label.chk{display:flex;align-items:center;gap:10px;min-height:44px;font-size:16px}
+input[type=text]{font:inherit;width:100%;min-height:44px;margin:4px 0 10px;padding:8px 10px;border-radius:9px;border:1px solid #5e5e5e;background:#0b0d0e;color:#efefef;-webkit-user-select:text;user-select:text}
+input[type=checkbox]{width:24px;height:24px;accent-color:#97c459;flex:none}
+input[type=range]{width:100%;height:36px;accent-color:#97c459}
+.head{display:flex;gap:12px;align-items:center;justify-content:space-between}
+.head .btn{width:auto;margin:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:0 12px}
+#toast{position:fixed;left:50%;top:calc(44px + env(safe-area-inset-top));transform:translateX(-50%);z-index:9;background:#efefef;color:#15181b;padding:8px 14px;border-radius:10px;font-size:15px}
+#toast:empty{display:none}
+#turn{display:none}
+@media (orientation:portrait){#turn{display:block;position:fixed;left:16px;right:16px;bottom:calc(24px + env(safe-area-inset-bottom));text-align:center;color:#fac775;z-index:1}}
 </style>
 </head>
 <body>
-<main>
-<h1>Test jednotky</h1>
-<p>Stav: <span id="status" aria-live="polite">nepripojené</span></p>
+<div id="stage"><svg id="ui" viewBox="0 0 680 330" role="group" aria-label="Ovládacia obrazovka"></svg></div>
+<div id="turn">Otoč telefón na šírku</div>
+<div id="toast" role="alert"></div>
 
-<section>
-<h2>1. Pripojenie</h2>
-<p>Zatvor CONTROL+, stlač zelené tlačidlo na jednotke a ťukni na Pripojiť. Auto podlož, aby sa kolesá nedotýkali zeme.</p>
-<button id="connect" class="wide green">Pripojiť</button>
-<button id="disconnect" class="wide" style="margin-top:12px">Odpojiť</button>
-</section>
+<div id="link" class="panel"><div class="box">
+<h1 id="linkTitle">Pripoj jednotku</h1>
+<p id="linkText" aria-live="polite">Zatvor CONTROL+, stlač zelené tlačidlo na jednotke a ťukni na Pripojiť.</p>
+<button id="bConnect" class="btn go">Pripojiť</button>
+<button id="bPick" class="btn" hidden>Vybrať inú jednotku</button>
+<button id="bSkip" class="btn">Prezrieť bez pripojenia</button>
+</div></div>
 
-<section>
-<h2>2. Svetlá</h2>
-<p>Zapínaj ich po jednom. Pri každom vyber, ktoré miesto sa rozsvietilo. Pri pohľade zhora, predok auta hore.</p>
-<div id="lights"></div>
-<button id="allOff" class="wide">Všetky svetlá vypnúť</button>
-</section>
+<div id="profiles" class="panel" hidden><div class="box">
+<div class="head"><h1>Moje modely</h1><button class="btn" data-close>Zavrieť</button></div>
+<div id="plist" style="margin-top:18px"></div>
+<button id="bNew" class="btn go">Nový profil</button>
+</div></div>
 
-<section>
-<h2>3. Motory</h2>
-<p>Každé ťuknutie motor na okamih otočí a potom ho zastaví. Vyber, čo sa pohlo.</p>
-<div id="motors"></div>
-</section>
-
-<section>
-<h2>4. Výpadok spojenia</h2>
-<p>Motor A sa pomaly roztočí a po 2 sekundách sa spojenie zámerne ukončí. Sleduj, či motor zastane sám. Ak nie, vypni jednotku zeleným tlačidlom.</p>
-<button id="drop" class="wide orange">Spustiť skúšku výpadku</button>
-<label style="display:block;margin-top:14px">Výsledok
-<select id="dropResult"><option>neskúšané</option><option>motor zastal hneď</option><option>motor zastal do pár sekúnd</option><option>motor bežal ďalej</option></select></label>
-</section>
-
-<section>
-<h2>5. Výsledok</h2>
-<button id="copy" class="wide blue">Pripraviť a skopírovať výsledok</button>
-<textarea id="out" readonly aria-label="Výsledok testu"></textarea>
-</section>
-
-<section>
-<h2>Záznam</h2>
-<div id="log"></div>
-</section>
-</main>
-<button id="stop">STOP VŠETKO</button>
+<div id="settings" class="panel" hidden><div class="box">
+<div class="head"><h1>Nastavenia modelu</h1><button class="btn go" style="min-height:48px;font-size:16px" data-close>Hotovo</button></div>
+<div id="sform"></div>
+<button id="bDisc" class="btn">Odpojiť jednotku</button>
+<button id="bDel" class="btn warn">Zmazať tento profil</button>
+</div></div>
 
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+/* ---------- Profily ---------- */
+const KEY = 'lego-ovladac-v1';
+const COLORS = {
+  A: {light: '#85B7EB', mid: '#378ADD', edge: '#042C53', ink: '#0C447C'},
+  B: {light: '#F0997B', mid: '#D85A30', edge: '#4A1B0C', ink: '#712B13'},
+  C: {light: '#5DCAA5', mid: '#1D9E75', edge: '#04342C', ink: '#04342C'}
+};
+function newProfile(name) {
+  const m = k => ({name: 'Motor ' + k, max: 100, rev: false, spring: false});
+  return {name, flip: false, motors: {A: m('A'), B: m('B'), C: m('C')}, lights: [1, 2, 3, 4, 5, 6].map(i => 'Svetlo ' + i)};
+}
+const text = (v, max, def) => typeof v === 'string' && v.trim() ? v.slice(0, max) : def;
+function clean(raw) {
+  const p = newProfile(text(raw && raw.name, 18, 'Môj model'));
+  if (!raw) return p;
+  p.flip = raw.flip === true;
+  for (const k of 'ABC') {
+    const s = raw.motors && raw.motors[k];
+    if (!s) continue;
+    p.motors[k] = {name: text(s.name, 12, 'Motor ' + k), max: clamp(Math.round(+s.max) || 100, 20, 100), rev: s.rev === true, spring: s.spring === true};
+  }
+  p.lights = p.lights.map((d, i) => text(raw.lights && raw.lights[i], 10, d));
+  return p;
+}
+let store;
+try { store = JSON.parse(localStorage.getItem(KEY)); } catch (_) {}
+if (store && Array.isArray(store.list) && store.list.length) {
+  store = {list: store.list.map(clean), cur: clamp(store.cur | 0, 0, store.list.length - 1)};
+} else {
+  const p = newProfile('Lamborghini');
+  p.flip = true; p.motors.C.spring = true;
+  store = {list: [p], cur: 0};
+}
+const prof = () => store.list[store.cur];
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(store)); }
+  catch (_) { toast('Nastavenia sa nepodarilo uložiť'); }
+}
+
+/* ---------- Bluetooth ---------- */
 const SERVICE = '00001623-1212-efde-1623-785feabcd123';
 const CHAR = '00001624-1212-efde-1623-785feabcd123';
-const LIGHT_PORT = 0x35;
-const MOTORS = [
-  {k: 'A', port: 0x32, power: 30, ms: 700, cls: 'blue'},
-  {k: 'B', port: 0x33, power: 30, ms: 700, cls: 'orange'},
-  {k: 'C', port: 0x34, power: 25, ms: 250, cls: 'green'}
-];
-// Len tieto porty smie stránka ovládať. Zápis na porty senzorov (0x38+) jednotku zasekne.
-const ALLOWED = new Set([0x32, 0x33, 0x34, 0x35]);
+const PORT = {A: 0x32, B: 0x33, C: 0x34};   // iba motory a svetlá, porty senzorov by jednotku zasekli
+const LIGHT = 0x35, BRAKE = 127;
+let device = null, ch = null, attempt = 0, pickMode = 0, battery = null, pumping = false, fails = 0, leaving = false;
+const hi = new Map(), lo = new Map();       // naliehavé (STOP) a bežné príkazy, pri každom výstupe len najnovší
+const val = {A: 0, B: 0, C: 0}, lit = [false, false, false, false, false, false];
 
-let device = null, ch = null, busy = false, queue = [], ports = {}, errors = [], battery = null, tryNo = 0;
-const lit = [false, false, false, false, false, false];
-const hex = a => [...a].map(b => b.toString(16).padStart(2, '0')).join(' ');
-const wait = ms => new Promise(r => setTimeout(r, ms));
-
-function log(s) {
-  const l = $('log');
-  l.textContent += new Date().toLocaleTimeString('sk') + '  ' + s + '\n';
-  l.scrollTop = l.scrollHeight;
-}
-function status(s) { $('status').textContent = s; }
-
-async function writeRaw(bytes) {
-  const data = new Uint8Array(bytes);
-  if (ch.properties && ch.properties.write === false && ch.writeValueWithoutResponse) return ch.writeValueWithoutResponse(data);
-  if (ch.writeValueWithResponse) return ch.writeValueWithResponse(data);
-  return ch.writeValue(data);
+const direct = (port, ...data) => { const b = [0, 0, 0x81, port, 0x11, 0x51, 0, ...data]; b[0] = b.length; return b; };
+function writeRaw(bytes) {
+  const d = new Uint8Array(bytes), p = ch.properties;
+  const w = p && p.write === false && ch.writeValueWithoutResponse ? ch.writeValueWithoutResponse(d)
+    : ch.writeValueWithResponse ? ch.writeValueWithResponse(d) : ch.writeValue(d);
+  return Promise.race([w, wait(2000).then(() => { throw new Error('timeout'); })]);
 }
 async function pump() {
-  if (busy) return;
-  busy = true;
-  while (queue.length && ch) {
-    const item = queue.shift();
-    try { await writeRaw(item.bytes); log('> ' + hex(item.bytes)); }
-    catch (e) { log('Chyba zápisu: ' + e.message); }
-    item.done();
+  if (pumping) return;
+  pumping = true;
+  while (ch && (hi.size || lo.size)) {
+    const q = hi.size ? hi : lo, [k, b] = q.entries().next().value;
+    q.delete(k);
+    try { await writeRaw(b); fails = 0; }
+    catch (_) {
+      if (!ch) break;
+      if (++fails >= 3) { drop(); break; }     // spojenie nereaguje: radšej ho ukončiť, jednotka potom zastaví motory
+      if (q === hi && !hi.has(k) && !lo.has(k)) hi.set(k, b);
+      await wait(40);
+    }
   }
-  queue.splice(0).forEach(i => i.done());
-  busy = false;
+  pumping = false;
 }
-function send(bytes) {
-  if (!ch) { log('Najprv sa pripoj.'); return Promise.resolve(); }
-  return new Promise(done => { queue.push({bytes, done}); pump(); });
+function push(q, key, bytes) {
+  if (!ch) return;
+  (q === hi ? lo : hi).delete(key);
+  q.set(key, bytes); pump();
 }
-function output(port, payload) {
-  if (!ALLOWED.has(port)) return Promise.resolve();
-  const b = [0, 0, 0x81, port, 0x11, 0x51, 0x00, ...payload];
-  b[0] = b.length;
-  return send(b);
+function sendMotor(k) {
+  const s = prof().motors[k], v = val[k];
+  if (!v) { stopMotor(k); return; }
+  let p = Math.round(v * s.max / 100) || Math.sign(v);
+  if (s.rev) p = -p;
+  push(lo, k, direct(PORT[k], p & 0xff));
 }
-const motor = (m, power) => output(m.port, [power & 0xff]);
+const release = {};
+function stopMotor(k) {
+  push(hi, k, direct(PORT[k], BRAKE));
+  clearTimeout(release[k]);
+  release[k] = setTimeout(() => { if (!val[k]) push(lo, k, direct(PORT[k], 0)); }, 400);
+}
+function setMotor(k, v) {
+  v = clamp(Math.round(v), -100, 100);
+  if (Math.abs(v) < 6) v = 0;
+  if (v === val[k]) return;
+  val[k] = v; drawMotor(k); sendMotor(k);
+}
+const drag = {};
+function halt(k) { drag[k] = null; val[k] = 0; drawMotor(k); stopMotor(k); }
+function stopAll() { halt('A'); halt('B'); halt('C'); }
+function setLight(i, on) { lit[i] = on; drawLight(i); push(lo, 'L' + i, direct(LIGHT, 1 << i, on ? 100 : 0)); }
 
-let runId = 0;
-function stopAll() {
-  runId++;
-  queue.splice(0).forEach(i => i.done());
-  if (!ch) return Promise.resolve();
-  // 127 = brzda, 0 = uvoľnenie
-  MOTORS.forEach(m => motor(m, 127));
-  return Promise.all(MOTORS.map(m => motor(m, 0)));
-}
-async function pulse(m, dir) {
-  const id = ++runId;
-  await motor(m, m.power * dir);
-  await wait(m.ms);
-  if (id !== runId) { if (ch) motor(m, 0); return; }
-  await motor(m, 127);
-  await motor(m, 0);
-}
+let tick = 0;
+setInterval(() => {
+  if (!ch) return;
+  for (const k of 'ABC') if (val[k] && !lo.has(k) && !hi.has(k)) sendMotor(k); // obnova príkazu, motor drží rýchlosť
+  if (++tick % 10 === 0) push(lo, 'bat', [5, 0, 1, 6, 5]);
+}, 1000);
 
 function onNotify(e) {
   const v = e.target.value, b = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
-  if (b[2] === 0x04 && b[4] === 1) ports[b[3]] = b[5] | b[6] << 8;
-  if (b[2] === 0x01 && b[3] === 0x06) { battery = b[5]; status('pripojené, batéria ' + battery + ' %'); }
-  if (b[2] === 0x05) { errors.push(hex(b)); log('Jednotka odmietla príkaz: ' + hex(b)); return; }
-  log('< ' + hex(b));
-}
-function onDisconnect() {
-  ch = null; runId++;
-  queue.splice(0).forEach(i => i.done());
-  lit.fill(false); drawLights();
-  status('odpojené'); log('Spojenie skončilo.');
-}
-
-async function connect() {
-  if (!navigator.bluetooth) {
-    status('tento prehliadač nevie Bluetooth, otvor stránku v Bluefy');
-    return;
+  if (b[2] === 1 && b[3] === 6 && b.length > 5) {
+    const low = battery === null || battery >= 20;
+    battery = b[5]; drawBattery();
+    if (battery < 20 && low) toast('Batéria je slabá: ' + battery + ' %');
   }
-  if (ch) { log('Už je pripojené.'); return; }
-  const options = [
-    {filters: [{services: [SERVICE]}]},
-    {filters: [{namePrefix: 'Technic'}], optionalServices: [SERVICE]},
-    {acceptAllDevices: true, optionalServices: [SERVICE]}
-  ];
+}
+function lost() {
+  ch = null; hi.clear(); lo.clear(); battery = null; attempt++;
+  stopAll(); lit.fill(false); render();
+  showLink(leaving ? 'Odpojené' : 'Spojenie sa prerušilo', leaving ? 'Jednotku môžeš vypnúť alebo znova pripojiť.' : 'Motory sa o pár sekúnd zastavia samy. Stlač zelené tlačidlo na jednotke a ťukni na Pripojiť.');
+  leaving = false;
+}
+function drop() { try { device.gatt.disconnect(); } catch (_) {} if (ch) lost(); }
+function showLink(title, msg) {
+  $('linkTitle').textContent = title; $('linkText').textContent = msg;
+  $('bPick').hidden = !device; $('link').hidden = false;
+}
+async function connect(pick) {
+  if (!navigator.bluetooth) { showLink('Tu Bluetooth nefunguje', 'Otvor túto stránku v aplikácii Bluefy. Safari ani Chrome na iPhone sa k jednotke nepripoja.'); return; }
+  if (ch) { $('link').hidden = true; return; }
+  const id = ++attempt;
+  if (pick || !device) {
+    const modes = [
+      {filters: [{services: [SERVICE]}]},
+      {filters: [{namePrefix: 'Technic'}], optionalServices: [SERVICE]},
+      {acceptAllDevices: true, optionalServices: [SERVICE]}
+    ];
+    try { device = await navigator.bluetooth.requestDevice(modes[pickMode % 3]); }
+    catch (_) { pickMode++; showLink('Jednotka nie je vybraná', 'Skontroluj, či jednotka bliká, a ťukni na Pripojiť znova.'); return; }
+  }
+  if (id !== attempt) return;
+  const dev = device;
+  showLink('Pripájam', 'Chvíľu strpenia.');
   try {
-    status('hľadám jednotku');
-    device = await navigator.bluetooth.requestDevice(options[tryNo % options.length]);
-  } catch (e) {
-    tryNo++;
-    status('jednotka nevybraná, ťukni na Pripojiť znova');
-    log('Výber zlyhal: ' + e.message);
-    return;
-  }
-  try {
-    status('pripájam');
-    device.removeEventListener('gattserverdisconnected', onDisconnect);
-    device.addEventListener('gattserverdisconnected', onDisconnect);
-    const server = await device.gatt.connect();
-    const service = await server.getPrimaryService(SERVICE);
-    const c = await service.getCharacteristic(CHAR);
-    c.addEventListener('characteristicvaluechanged', onNotify);
-    ports = {}; errors = [];
-    await c.startNotifications();
-    ch = c;
-    status('pripojené');
-    log('Pripojené: ' + (device.name || 'bez názvu'));
-    await send([0x05, 0x00, 0x01, 0x06, 0x05]);
-    await stopAll();
-  } catch (e) {
-    ch = null;
-    status('pripojenie zlyhalo, skús znova');
-    log('Pripojenie: ' + e.message);
-    try { device.gatt.disconnect(); } catch (_) {}
+    const job = (async () => {
+      const g = await dev.gatt.connect();
+      const c = await (await g.getPrimaryService(SERVICE)).getCharacteristic(CHAR);
+      c.addEventListener('characteristicvaluechanged', onNotify);
+      await c.startNotifications();
+      return c;
+    })();
+    job.catch(() => {});
+    const c = await Promise.race([job, wait(12000).then(() => { throw new Error('timeout'); })]);
+    if (id !== attempt) return;
+    if (!dev.__bound) { dev.__bound = true; dev.addEventListener('gattserverdisconnected', () => { if (dev === device && ch) lost(); }); }
+    ch = c; fails = 0; leaving = false;
+    hi.clear(); lo.clear();
+    stopAll();
+    lit.fill(false); render();
+    push(lo, 'off', direct(LIGHT, 0x3f, 0));
+    push(lo, 'bat', [5, 0, 1, 6, 5]);
+    $('link').hidden = true;
+    awake();
+  } catch (_) {
+    if (id !== attempt) return;
+    attempt++;
+    try { dev.gatt.disconnect(); } catch (_) {}
+    showLink('Pripojenie zlyhalo', 'Stlač zelené tlačidlo na jednotke, aby blikala, a skús to znova.');
   }
 }
-async function disconnect() {
-  if (!ch) return;
-  await stopAll();
-  await send([0x04, 0x00, 0x02, 0x02]); // korektné ukončenie relácie
-  await wait(400);
-  if (device && device.gatt.connected) device.gatt.disconnect();
+async function goodbye() {
+  if (!ch) { showLink('Odpojené', 'Stlač zelené tlačidlo na jednotke a ťukni na Pripojiť.'); return; }
+  leaving = true;
+  stopAll(); push(hi, 'bye', [4, 0, 2, 2]);
+  for (let i = 0; i < 20 && ch && (hi.size || pumping); i++) await wait(50);
+  await wait(300);
+  if (ch) drop();
 }
+let lock = null;
+async function awake() {
+  try { if (navigator.wakeLock && (!lock || lock.released)) lock = await navigator.wakeLock.request('screen'); } catch (_) {}
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopAll(); else if (ch) awake(); });
+window.addEventListener('pagehide', () => { stopAll(); push(hi, 'bye', [4, 0, 2, 2]); });
 
-const LP = ['nevybrané', 'predné 1. zľava', 'predné 2. zľava', 'predné 3. zľava', 'predné 4. zľava', 'zadné ľavé', 'zadné pravé', 'nesvieti nič', 'svieti ich viac naraz', 'svieti, ale nevidím kde'];
-const MP = ['nevybrané', 'ľavé zadné koleso', 'pravé zadné koleso', 'riadenie vpredu', 'nič sa nepohlo', 'niečo iné'];
-function picker(id, list, label) {
-  const s = document.createElement('select');
-  s.id = id; s.setAttribute('aria-label', label);
-  list.forEach(t => s.add(new Option(t, t)));
-  return s;
+/* ---------- Kreslenie ---------- */
+const svg = $('ui');
+const DEFS = `<defs>
+<linearGradient id="gR" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F7716F"/><stop offset=".5" stop-color="#D93A39"/><stop offset="1" stop-color="#A32D2D"/></linearGradient>
+<linearGradient id="gA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#85B7EB"/><stop offset="1" stop-color="#185FA5"/></linearGradient>
+<linearGradient id="gB" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F0997B"/><stop offset="1" stop-color="#B0441F"/></linearGradient>
+<linearGradient id="gC" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5DCAA5"/><stop offset="1" stop-color="#0F6E56"/></linearGradient>
+<radialGradient id="gOn" cx=".4" cy=".3" r=".8"><stop offset="0" stop-color="#FFF6DC"/><stop offset=".6" stop-color="#FAC775"/><stop offset="1" stop-color="#EF9F27"/></radialGradient>
+<radialGradient id="gOff" cx=".4" cy=".3" r=".8"><stop offset="0" stop-color="#878787"/><stop offset="1" stop-color="#3A3D40"/></radialGradient>
+<linearGradient id="gH" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8E9397"/><stop offset=".12" stop-color="#B9BEC1"/><stop offset=".88" stop-color="#A9AEB1"/><stop offset="1" stop-color="#7B8084"/></linearGradient>
+<linearGradient id="gD" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#4A4E52"/><stop offset=".5" stop-color="#6A6F73"/><stop offset="1" stop-color="#43474A"/></linearGradient></defs>`;
+function el(t, a, p, s) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', t);
+  for (const i in a) e.setAttribute(i, a[i]);
+  if (s != null) e.textContent = s;
+  p.appendChild(e); return e;
 }
-function btn(text, cls, fn) {
-  const b = document.createElement('button');
-  b.textContent = text; b.className = cls; b.addEventListener('click', fn);
-  return b;
+const rect = (p, x, y, w, h, r, f, o) => el('rect', {x, y, width: w, height: h, rx: r, fill: f, ...o}, p);
+function label(p, x, y, size, fill, s, max, anchor = 'middle') {
+  const t = el('text', {x, y, 'font-size': size, 'font-weight': size > 12 ? 600 : 400, fill, 'text-anchor': anchor}, p, s);
+  if (max && t.getComputedTextLength() > max) { t.setAttribute('textLength', max); t.setAttribute('lengthAdjust', 'spacingAndGlyphs'); }
+  return t;
 }
-for (let i = 0; i < 6; i++) {
-  const r = document.createElement('div'); r.className = 'row light';
-  const b = btn('Svetlo ' + (i + 1), '', () => {
-    if (!ch) { log('Najprv sa pripoj.'); return; }
-    lit[i] = !lit[i]; drawLights();
-    output(LIGHT_PORT, [1 << i, lit[i] ? 100 : 0]);
+/* Reakcia hneď pri dotyku, funguje aj keď je druhý prst na posuvníku. */
+function press(e, fn) {
+  e.addEventListener('pointerdown', ev => { ev.preventDefault(); fn(); });
+  e.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); fn(); } });
+}
+function tap(e, fn) {
+  e.addEventListener('click', fn);
+  e.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); fn(); } });
+}
+function redButton(x, y, w, h, s, name, size, fn) {
+  const b = el('g', {role: 'button', tabindex: 0, class: 'press', 'aria-label': name}, svg);
+  rect(b, x, y + 5, w, h, 10, '#501313');
+  const c = el('g', {class: 'cap'}, b);
+  rect(c, x, y, w, h, 10, 'url(#gR)');
+  rect(c, x + 6, y + 3, w - 12, 6, 3, '#FFFFFF', {opacity: .28});
+  label(c, x + w / 2, y + h / 2 + 6, size, '#FFFFFF', s);
+  press(b, fn);
+}
+const knob = {}, bulb = [];
+let batFill, offline;
+
+function render() {
+  const p = prof(), left = p.flip ? 'B' : 'A', right = p.flip ? 'A' : 'B';
+  svg.innerHTML = DEFS;
+  // horná lišta
+  const pr = el('g', {role: 'button', tabindex: 0, 'aria-label': 'Profil ' + p.name}, svg);
+  rect(pr, 14, 4, 230, 36, 8, 'transparent');
+  label(pr, 24, 28, 16, '#EFEFEF', p.name + ' ▾', 210, 'start');
+  tap(pr, () => { stopAll(); openProfiles(); });
+  offline = el('g', {role: 'button', tabindex: 0, 'aria-label': 'Nepripojené, pripojiť'}, svg);
+  rect(offline, 400, 8, 132, 28, 8, '#501313', {stroke: '#E24B4A'});
+  label(offline, 466, 27, 13, '#FCEBEB', 'Nepripojené');
+  tap(offline, () => { showLink('Pripoj jednotku', 'Stlač zelené tlačidlo na jednotke a ťukni na Pripojiť.'); });
+  offline.style.display = ch ? 'none' : '';
+  const bt = el('g', {role: 'button', tabindex: 0, 'aria-label': 'Batéria'}, svg);
+  rect(bt, 558, 4, 54, 36, 8, 'transparent');
+  rect(bt, 568, 15, 32, 16, 4, 'none', {stroke: '#D1D1D1', 'stroke-width': 1.6});
+  rect(bt, 601.5, 19.5, 3, 7, 1.5, '#D1D1D1');
+  batFill = rect(bt, 571, 18, 0, 10, 2, '#97C459');
+  tap(bt, () => toast(battery === null ? 'Stav batérie zatiaľ nepoznám' : 'Batéria ' + battery + ' %'));
+  const st = el('g', {role: 'button', tabindex: 0, 'aria-label': 'Nastavenia'}, svg);
+  rect(st, 618, 2, 46, 40, 8, 'transparent');
+  el('circle', {cx: 641, cy: 23, r: 6.5, fill: 'none', stroke: '#D1D1D1', 'stroke-width': 3}, st);
+  el('circle', {cx: 641, cy: 23, r: 10, fill: 'none', stroke: '#D1D1D1', 'stroke-width': 4, 'stroke-dasharray': '3.927 3.927'}, st);
+  tap(st, () => { stopAll(); openSettings(); });
+  // prepojenia
+  const w = el('g', {fill: 'none', 'stroke-width': 2, stroke: '#878787'}, svg);
+  el('path', {d: 'M148 97V92H272V106M205 118H250V122H289V110M532 97V92H408V106M475 118H430V122H391V110M177 192H252V256H270M503 192H428V256H410'}, w);
+  el('path', {d: 'M101 243H246', stroke: COLORS[left].mid}, w);
+  el('path', {d: 'M579 243H434', stroke: COLORS[right].mid}, w);
+  drawHub(left, right);
+  buildMotor(left, 65); buildMotor(right, 615); buildMotor('C', 0);
+  // svetlá: pri otočenej jednotke je poradie zrkadlové
+  const order = p.flip ? [3, 2, 1, 0, 5, 4] : [0, 1, 2, 3, 4, 5];
+  [[148, 118, 272, 108], [205, 118, 289, 108], [475, 118, 391, 108], [532, 118, 408, 108], [177, 192, 272, 256], [503, 192, 408, 256]]
+    .forEach((q, n) => buildLight(order[n], q));
+  redButton(240, 273, 200, 41, 'STOP všetko', 'Stop všetko', 17, stopAll);
+  drawBattery();
+}
+function drawHub(left, right) {
+  const h = el('g', {opacity: .88}, svg);
+  const hole = (x, y) => {
+    el('circle', {cx: x, cy: y, r: 6.4, fill: '#6A6F73'}, h); el('circle', {cx: x, cy: y, r: 4.8, fill: '#1B1E20'}, h);
+    el('path', {d: `M${x - 4.5} ${y + 2}A4.8 4.8 0 0 0 ${x + 4.5} ${y + 2}`, fill: 'none', stroke: '#D1D1D1', 'stroke-width': .8}, h);
+  };
+  rect(h, 330, 82, 20, 8, 2, COLORS.C.mid); rect(h, 314, 87, 52, 18, 5, 'url(#gD)');
+  rect(h, 244, 236, 22, 14, 3, COLORS[left].mid); rect(h, 414, 236, 22, 14, 3, COLORS[right].mid);
+  rect(h, 263, 103, 154, 164, 8, '#2C2F32'); rect(h, 263, 99, 154, 163, 8, 'url(#gH)', {stroke: '#D1D1D1', 'stroke-width': .6});
+  rect(h, 263, 150, 24, 112, 5, 'url(#gD)'); rect(h, 393, 150, 24, 112, 5, 'url(#gD)');
+  [132, 162, 180, 198, 216].forEach(y => { hole(275, y); hole(405, y); });
+  [306, 323, 357, 374].forEach(x => hole(x, 113));
+  rect(h, 309, 132, 62, 120, 6, '#2C2F32'); rect(h, 311, 130, 58, 118, 6, 'url(#gD)', {stroke: '#878787', 'stroke-width': .6});
+  [137, 146, 236].forEach(y => rect(h, 320, y, 40, 5, 2.5, '#33373A'));
+  label(h, 298, 248, 13, COLORS[left].ink, left); label(h, 382, 248, 13, COLORS[right].ink, right); label(h, 340, 127, 13, COLORS.C.ink, 'C');
+}
+function point(e) {
+  const m = svg.getScreenCTM(); if (!m) return null;
+  return new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+}
+function buildMotor(k, x) {
+  const v = k !== 'C', s = prof().motors[k], c = COLORS[k];
+  if (v) label(svg, x, 66, 15, c.light, s.name, 100); else label(svg, 208, 69, 15, c.light, s.name, 100, 'end');
+  const g = el('g', {role: 'slider', tabindex: 0, 'aria-label': s.name, 'aria-valuemin': -100, 'aria-valuemax': 100, 'aria-orientation': v ? 'vertical' : 'horizontal'}, svg);
+  g.style.touchAction = 'none';
+  if (v) {
+    rect(g, x - 36, 78, 72, 184, 12, '#24282B', {stroke: '#4A4E52'}); rect(g, x - 6, 96, 12, 148, 6, '#08090A', {stroke: '#5E5E5E', 'stroke-width': .8});
+    for (let i = 0; i < 9; i++) [-26, 16].forEach(o => rect(g, x + o, 103.5 + i * 16.5, 10, i === 4 ? 2 : 1, 0, i === 4 ? '#EFEFEF' : '#878787'));
+  } else {
+    rect(g, 216, 46, 176, 36, 12, '#24282B', {stroke: '#4A4E52'}); rect(g, 232, 58, 144, 12, 6, '#08090A', {stroke: '#5E5E5E', 'stroke-width': .8});
+    rect(g, 303, 49, 2, 30, 0, '#878787');
+  }
+  const w = v ? 60 : 40, h = v ? 32 : 28, t = el('g', {}, g);
+  rect(t, -w / 2, -h / 2 + 5, w, h, 8, c.edge); rect(t, -w / 2, -h / 2, w, h, 8, `url(#g${k})`); rect(t, -w / 2 + 5, -h / 2 + 3, w - 10, 5, 2.5, '#FFFFFF', {opacity: .35});
+  knob[k] = {g, t, n: label(t, 0, 6, 15, '#FFFFFF', '0'), x, v};
+  drawMotor(k);
+  const move = e => { const q = point(e); if (q) setMotor(k, v ? (170 - q.y) / .66 : (q.x - 304) / .62); };
+  g.addEventListener('pointerdown', e => {
+    if (drag[k] != null) return;
+    e.preventDefault(); drag[k] = e.pointerId;
+    try { g.setPointerCapture(e.pointerId); } catch (_) {}
+    move(e);
   });
-  b.id = 'l' + i;
-  r.append(b, picker('lp' + i, LP, 'Miesto svetla ' + (i + 1)));
-  $('lights').append(r);
+  g.addEventListener('pointermove', e => { if (drag[k] === e.pointerId) move(e); });
+  const up = e => { if (drag[k] !== e.pointerId) return; drag[k] = null; if (prof().motors[k].spring) halt(k); };
+  g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up);
+  g.addEventListener('keydown', e => {
+    const d = {ArrowUp: 10, ArrowRight: 10, ArrowDown: -10, ArrowLeft: -10}[e.key];
+    if (d) { e.preventDefault(); setMotor(k, val[k] + d); }
+  });
+  if (v) redButton(x - 36, 272, 72, 38, 'STOP', 'Stop ' + s.name, 15, () => halt(k)); else redButton(402, 46, 60, 32, 'STOP', 'Stop ' + s.name, 15, () => halt(k));
 }
-function drawLights() {
-  lit.forEach((v, i) => { const b = $('l' + i); b.classList.toggle('on', v); b.setAttribute('aria-pressed', v); });
+function drawMotor(k) {
+  const o = knob[k]; if (!o) return;
+  const v = val[k];
+  o.t.setAttribute('transform', o.v ? `translate(${o.x} ${170 - v * .66})` : `translate(${304 + v * .62} 62)`);
+  o.n.textContent = v; o.g.setAttribute('aria-valuenow', v);
 }
-MOTORS.forEach(m => {
-  const r = document.createElement('div'); r.className = 'row';
-  const n = document.createElement('strong'); n.textContent = m.k; n.style.textAlign = 'center';
-  r.append(n, btn('+', m.cls, () => pulse(m, 1)), btn('−', m.cls, () => pulse(m, -1)), picker('mp' + m.k, MP, 'Čo pohol motor ' + m.k));
-  const d = picker('md' + m.k, ['Smer pri +: nevybrané', 'Smer pri +: dopredu', 'Smer pri +: dozadu', 'Smer pri +: doľava', 'Smer pri +: doprava'], 'Smer motora ' + m.k);
-  d.style.gridColumn = '2 / -1';
-  r.append(d);
-  $('motors').append(r);
-});
+function buildLight(i, [x, y, sx, sy]) {
+  const name = prof().lights[i];
+  const glow = el('circle', {cx: sx, cy: sy, r: 9, fill: '#FAC775', opacity: .45}, svg), dot = el('circle', {cx: sx, cy: sy, r: 4.5, stroke: '#2C2C2C'}, svg);
+  const g = el('g', {role: 'button', tabindex: 0, class: 'press', 'aria-label': name, 'data-light': i}, svg);
+  el('circle', {cx: x, cy: y, r: 28, fill: 'transparent'}, g);
+  el('circle', {cx: x, cy: y + 5, r: 22, fill: '#08090A'}, g);
+  const c = el('g', {class: 'cap'}, g), cap = el('circle', {cx: x, cy: y, r: 22}, c), num = label(c, x, y + 6, 17, '#EFEFEF', i + 1);
+  label(g, x, y + 42, 12, '#D1D1D1', name, 54);
+  bulb[i] = {g, cap, num, glow, dot};
+  drawLight(i);
+  press(g, () => setLight(i, !lit[i]));
+}
+function drawLight(i) {
+  const b = bulb[i], o = lit[i]; if (!b) return;
+  b.cap.setAttribute('fill', o ? 'url(#gOn)' : 'url(#gOff)'); b.num.setAttribute('fill', o ? '#412402' : '#EFEFEF');
+  b.dot.setAttribute('fill', o ? '#FFF6DC' : '#1B1E20'); b.glow.setAttribute('visibility', o ? 'visible' : 'hidden');
+  b.g.setAttribute('aria-pressed', o);
+}
+function drawBattery() {
+  batFill.setAttribute('width', battery === null ? 0 : Math.max(2, 26 * clamp(battery, 0, 100) / 100));
+  batFill.setAttribute('fill', battery !== null && battery < 20 ? '#E24B4A' : '#97C459');
+}
+let toastT;
+function toast(s) { $('toast').textContent = s; clearTimeout(toastT); toastT = setTimeout(() => { $('toast').textContent = ''; }, 2500); }
 
-$('connect').addEventListener('click', connect);
-$('disconnect').addEventListener('click', disconnect);
-$('stop').addEventListener('click', stopAll);
-$('allOff').addEventListener('click', () => { lit.fill(false); drawLights(); output(LIGHT_PORT, [0x3f, 0]); });
-$('drop').addEventListener('click', async () => {
-  if (!ch) { log('Najprv sa pripoj.'); return; }
-  const id = ++runId;
-  log('Skúška výpadku: motor A beží.');
-  await motor(MOTORS[0], 25);
-  await wait(2000);
-  if (id !== runId || !device) return;
-  log('Ukončujem spojenie bez príkazu STOP.');
-  device.gatt.disconnect();
+/* ---------- Profily a nastavenia ---------- */
+function openProfiles() {
+  const l = $('plist'); l.textContent = '';
+  store.list.forEach((p, i) => {
+    const b = document.createElement('button');
+    b.className = 'btn' + (i === store.cur ? ' cur' : ''); b.textContent = p.name;
+    b.addEventListener('click', () => { store.cur = i; save(); render(); $('profiles').hidden = true; });
+    l.append(b);
+  });
+  $('profiles').hidden = false;
+}
+function field(parent, title, value, max, set) {
+  const l = document.createElement('label'), i = document.createElement('input');
+  l.textContent = title; i.type = 'text'; i.maxLength = max; i.value = value; i.autocomplete = 'off';
+  i.addEventListener('input', () => { set(i.value.trim()); save(); });
+  l.append(i); parent.append(l);
+}
+function check(parent, title, value, set) {
+  const l = document.createElement('label'), i = document.createElement('input');
+  l.className = 'chk'; i.type = 'checkbox'; i.checked = value;
+  i.addEventListener('change', () => { set(i.checked); save(); });
+  l.append(i, title); parent.append(l);
+}
+function add(parent, tag, cls, s) { const e = document.createElement(tag); if (cls) e.className = cls; if (s) e.textContent = s; parent.append(e); return e; }
+function openSettings() {
+  const f = $('sform'), p = prof(); f.textContent = '';
+  const a = add(f, 'div', 'card'); a.style.marginTop = '18px';
+  field(a, 'Názov profilu', p.name, 18, v => { p.name = v || 'Môj model'; });
+  check(a, 'Jednotka je otočená (hore nohami)', p.flip, v => { p.flip = v; });
+  add(f, 'h2', '', 'Motory');
+  const mg = add(f, 'div', 'grid');
+  for (const k of 'ABC') {
+    const m = p.motors[k], c = add(mg, 'div', 'card'); c.style.borderColor = COLORS[k].mid;
+    field(c, 'Názov motora ' + k, m.name, 12, v => { m.name = v || 'Motor ' + k; });
+    const l = add(c, 'label', '', 'Maximálna rýchlosť: '), n = add(l, 'span', '', m.max + ' %'), r = add(l, 'input');
+    r.type = 'range'; r.min = 20; r.max = 100; r.step = 5; r.value = m.max;
+    r.addEventListener('input', () => { m.max = +r.value; n.textContent = m.max + ' %'; save(); });
+    check(c, 'Obrátiť smer', m.rev, v => { m.rev = v; });
+    check(c, 'Po pustení na nulu', m.spring, v => { m.spring = v; });
+  }
+  add(f, 'h2', '', 'Svetlá');
+  const lg = add(f, 'div', 'card grid');
+  p.lights.forEach((s, i) => field(lg, 'Názov svetla ' + (i + 1), s, 10, v => { p.lights[i] = v || 'Svetlo ' + (i + 1); }));
+  $('bDel').hidden = store.list.length < 2; resetDel();
+  $('bDisc').hidden = !ch;
+  $('settings').hidden = false; $('settings').scrollTop = 0;
+}
+let delArmed = false;
+function resetDel() { delArmed = false; $('bDel').textContent = 'Zmazať tento profil'; }
+$('bDel').addEventListener('click', () => {
+  if (!delArmed) { delArmed = true; $('bDel').textContent = 'Naozaj zmazať? Ťukni ešte raz'; return; }
+  store.list.splice(store.cur, 1); store.cur = 0; save(); render(); $('settings').hidden = true;
 });
-$('copy').addEventListener('click', async () => {
-  const lines = ['VÝSLEDOK TESTU JEDNOTKY', 'Batéria: ' + (battery ?? '?') + ' %'];
-  for (let i = 0; i < 6; i++) lines.push('Svetlo ' + (i + 1) + ': ' + $('lp' + i).value);
-  MOTORS.forEach(m => lines.push('Motor ' + m.k + ': ' + $('mp' + m.k).value + '; ' + $('md' + m.k).value));
-  lines.push('Výpadok: ' + $('dropResult').value);
-  lines.push('Porty: ' + (Object.entries(ports).map(([p, t]) => (+p).toString(16) + '=' + t.toString(16)).join(', ') || 'nenahlásené'));
-  lines.push('Chyby: ' + (errors.join(' | ') || 'žiadne'));
-  $('out').value = lines.join('\n');
-  try { await navigator.clipboard.writeText($('out').value); $('copy').textContent = 'Skopírované'; }
-  catch (_) { $('copy').textContent = 'Skopíruj text nižšie ručne'; }
-  setTimeout(() => { $('copy').textContent = 'Pripraviť a skopírovať výsledok'; }, 2500);
+$('bNew').addEventListener('click', () => {
+  store.list.push(newProfile('Môj model ' + store.list.length)); store.cur = store.list.length - 1;
+  save(); render(); $('profiles').hidden = true; openSettings();
 });
-document.addEventListener('visibilitychange', () => { if (document.hidden) stopAll(); });
-window.addEventListener('pagehide', stopAll);
-if (!navigator.bluetooth) status('tento prehliadač nevie Bluetooth, otvor stránku v Bluefy');
+$('bDisc').addEventListener('click', () => { $('settings').hidden = true; render(); goodbye(); });
+document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => { b.closest('.panel').hidden = true; render(); }));
+$('bConnect').addEventListener('click', () => connect(false));
+$('bPick').addEventListener('click', () => connect(true));
+$('bSkip').addEventListener('click', () => { attempt++; $('link').hidden = true; });
+document.addEventListener('touchstart', () => {}, {passive: true});
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+render();
+if (!navigator.bluetooth) showLink('Tu Bluetooth nefunguje', 'Otvor túto stránku v aplikácii Bluefy. Safari ani Chrome na iPhone sa k jednotke nepripoja.');
 </script>
 </body>
 </html>
