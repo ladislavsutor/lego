@@ -175,6 +175,13 @@ function halt(k) { drag[k] = null; val[k] = 0; drawMotor(k); stopMotor(k); }
 function stopAll() { halt('A'); halt('B'); halt('C'); }
 function setLight(i, on) { lit[i] = on; drawLight(i); push(lo, 'L' + i, direct(LIGHT, 1 << i, on ? 100 : 0)); }
 
+// po pripojení ešte raz potvrdí vypnutie všetkého, čo medzitým nikto nezapol
+function allOff() {
+  if (!ch) return;
+  for (const k of 'ABC') if (!val[k]) push(lo, k, direct(PORT[k], 0));
+  const mask = lit.reduce((m, on, i) => on ? m : m | 1 << i, 0);
+  if (mask) push(lo, 'off', direct(LIGHT, mask, 0));
+}
 let tick = 0;
 setInterval(() => {
   if (!ch) return;
@@ -234,9 +241,11 @@ async function connect(pick) {
     stopAll();
     lit.fill(false); render();
     push(lo, 'off', direct(LIGHT, 0x3f, 0));
+    lit.forEach((_, i) => push(lo, 'L' + i, direct(LIGHT, 1 << i, 0)));
     push(lo, 'bat', [5, 0, 1, 6, 5]);
     $('link').hidden = true;
-    awake();
+    awake(); maybeCal();
+    setTimeout(allOff, 700); setTimeout(allOff, 1800);
   } catch (_) {
     if (id !== attempt) return;
     attempt++;
@@ -283,21 +292,32 @@ function label(p, x, y, size, fill, s, max, anchor = 'middle') {
   return t;
 }
 /* Dotyk: aplikácia si sama ráta, čo je pod prstom. Zóny sú v súradniciach kresby. */
-let zones = [], calib = {x: 0, y: 0}, calibrating = false;
-try { const c = JSON.parse(localStorage.getItem(KEY + '-dotyk')); if (c && isFinite(c.x) && isFinite(c.y)) calib = {x: +c.x, y: +c.y}; } catch (_) {}
+let zones = [], calib = null, cal = null;
+// calib: skutočná poloha = m * nahlásená + n, zvlášť pre každú os (len na šírku)
+try {
+  const c = JSON.parse(localStorage.getItem(KEY + '-dotyk2'));
+  if (c && [c.mx, c.nx, c.my, c.ny].every(Number.isFinite) && c.mx > 0 && c.my > 0) calib = c;
+} catch (_) {}
+const wide = () => window.innerWidth > window.innerHeight;
+const panelOpen = () => [...document.querySelectorAll('.panel')].some(p => !p.hidden);
 const zone = (e, x0, y0, x1, y1, o) => zones.push({e, x0, y0, x1, y1, ...o});
 function geo() {
   const b = svg.getBoundingClientRect(), k = Math.min(b.width / 680, b.height / 330) || 1;
   return {k, x: b.left + (b.width - 680 * k) / 2, y: b.top + (b.height - 330 * k) / 2};
 }
-function point(e) { const g = geo(); return {x: (e.clientX + calib.x - g.x) / g.k, y: (e.clientY + calib.y - g.y) / g.k}; }
+function point(e) {
+  const g = geo(), c = calib && wide() ? calib : {mx: 1, nx: 0, my: 1, ny: 0};
+  return {x: (e.clientX * c.mx + c.nx - g.x) / g.k, y: (e.clientY * c.my + c.ny - g.y) / g.k};
+}
 const find = q => zones.find(z => q.x >= z.x0 && q.x <= z.x1 && q.y >= z.y0 && q.y <= z.y1);
 const held = new Map();
 const slide = (k, q) => setMotor(k, k !== 'C' ? (170 - q.y) / .66 : (q.x - 304) / .62);
-$('stage').addEventListener('touchstart', e => e.preventDefault(), {passive: false});
-$('stage').addEventListener('pointerdown', e => {
+// na celom dokumente: posunutý dotyk môže byť nahlásený aj mimo kresby
+document.addEventListener('touchstart', e => { if (!panelOpen()) e.preventDefault(); }, {passive: false});
+document.addEventListener('pointerdown', e => {
+  if (panelOpen()) return;
   e.preventDefault();
-  if (calibrating) { endCalib(e); return; }
+  if (cal) { calTap(e); return; }
   const q = point(e), z = find(q);
   if (!z) return;
   if (z.k) { if (drag[z.k] == null) { drag[z.k] = e.pointerId; held.set(e.pointerId, z); slide(z.k, q); } return; }
@@ -313,24 +333,45 @@ function lift(e) {
   if (z.tap && e.type === 'pointerup' && find(point(e)) === z) z.tap();
 }
 window.addEventListener('pointerup', lift); window.addEventListener('pointercancel', lift);
-const MARK = {x: 340, y: 190};
+const MARKS = [[70, 60], [610, 270], [340, 165]];
 function startCalib() {
-  stopAll(); $('settings').hidden = true; render(); calibrating = true;
-  const g = el('g', {id: 'cal'}, svg);
-  rect(g, -200, -200, 1080, 730, 0, '#0A0C0D', {opacity: .9});
-  label(g, 340, 90, 18, '#EFEFEF', 'Ťukni prstom presne na stred krížika');
-  el('circle', {cx: MARK.x, cy: MARK.y, r: 26, fill: 'none', stroke: '#FAC775', 'stroke-width': 2}, g);
-  el('path', {d: `M${MARK.x - 40} ${MARK.y}h80M${MARK.x} ${MARK.y - 40}v80`, stroke: '#FAC775', 'stroke-width': 2}, g);
+  if (!wide()) { toast('Najprv otoč telefón na šírku'); return; }
+  stopAll(); $('settings').hidden = true; cal = {n: 0, pts: [], bad: 0}; drawCal('Nastavenie dotyku: ťukni na stred krížika');
 }
-function endCalib(e) {
-  const g = geo(), x = g.x + MARK.x * g.k - e.clientX, y = g.y + MARK.y * g.k - e.clientY;
-  if (Math.abs(x) > 130 || Math.abs(y) > 130) { toast('To bolo ďaleko od krížika, skús znova'); return; }
-  calibrating = false; calib = {x: Math.round(x), y: Math.round(y)};
-  try { localStorage.setItem(KEY + '-dotyk', JSON.stringify(calib)); } catch (_) {}
-  render(); toast('Dotyk je nastavený. Posun: ' + calib.x + ' / ' + calib.y);
+function drawCal(msg) {
+  render();
+  const g = el('g', {}, svg), [x, y] = MARKS[cal.n];
+  rect(g, -300, -300, 1280, 930, 0, '#0A0C0D', {opacity: .93});
+  label(g, 340, 105, 17, '#EFEFEF', msg); label(g, 340, 225, 14, '#B9BEC1', (cal.n + 1) + ' z 3');
+  el('circle', {cx: x, cy: y, r: 24, fill: 'none', stroke: '#FAC775', 'stroke-width': 2}, g);
+  el('path', {d: `M${x - 38} ${y}h76M${x} ${y - 38}v76`, stroke: '#FAC775', 'stroke-width': 2}, g);
+}
+function calTap(e) {
+  const g = geo();
+  if (cal.n < 2) {
+    cal.pts.push([e.clientX, e.clientY]);
+    if (++cal.n === 2) {
+      const [a, b] = cal.pts, m = MARKS;
+      const mx = (m[1][0] - m[0][0]) * g.k / (b[0] - a[0]), my = (m[1][1] - m[0][1]) * g.k / (b[1] - a[1]);
+      if (!(mx > .3 && mx < 3 && my > .3 && my < 3)) { again(); return; }
+      cal.map = {mx, nx: g.x + m[0][0] * g.k - a[0] * mx, my, ny: g.y + m[0][1] * g.k - a[1] * my};
+    }
+    drawCal(cal.n === 2 ? 'Ešte raz, na kontrolu' : 'Teraz ťukni na tento krížik'); return;
+  }
+  const c = cal.map, x = (e.clientX * c.mx + c.nx - g.x) / g.k, y = (e.clientY * c.my + c.ny - g.y) / g.k;
+  if (Math.hypot(x - MARKS[2][0], y - MARKS[2][1]) > 28 && cal.bad < 2) { again(); return; }
+  calib = c; cal = null;
+  try { localStorage.setItem(KEY + '-dotyk2', JSON.stringify(calib)); } catch (_) {}
+  render(); toast('Dotyk je nastavený');
+}
+function again() { cal = {n: 0, pts: [], bad: cal.bad + 1}; drawCal('Nesedí to, skúsme znova: ťukni na krížik'); }
+function maybeCal() { if (!calib && !cal && wide() && !panelOpen()) startCalib(); }
+function diag() {
+  const v = window.visualViewport, n = x => Math.round(x * 100) / 100, c = calib;
+  return 'Údaje o dotyku: ' + [window.innerWidth + '×' + window.innerHeight, 'obrazovka ' + screen.width + '×' + screen.height, v ? 'mierka ' + n(v.scale) + ' (' + n(v.width) + '; ' + n(v.offsetLeft) + '/' + n(v.offsetTop) + ')' : '', c ? 'oprava ' + n(c.mx) + '/' + n(c.nx) + ', ' + n(c.my) + '/' + n(c.ny) : 'bez opravy'].filter(Boolean).join(', ');
 }
 function fit() { window.scrollTo(0, 0); const st = $('stage').style; st.width = window.innerWidth + 'px'; st.height = window.innerHeight + 'px'; }
-['resize', 'orientationchange'].forEach(n => window.addEventListener(n, () => { fit(); setTimeout(fit, 350); setTimeout(fit, 900); }));
+['resize', 'orientationchange'].forEach(n => window.addEventListener(n, () => { fit(); setTimeout(fit, 350); setTimeout(fit, 900); setTimeout(maybeCal, 1000); }));
 window.addEventListener('scroll', () => { if (window.scrollX || window.scrollY) window.scrollTo(0, 0); });
 fit();
 function press(e, fn) {
@@ -503,6 +544,7 @@ function openSettings() {
   add(f, 'h2', '', 'Svetlá');
   const lg = add(f, 'div', 'card grid');
   p.lights.forEach((s, i) => field(lg, 'Názov svetla ' + (i + 1), s, 10, v => { p.lights[i] = v || 'Svetlo ' + (i + 1); }));
+  add(f, 'p', '', diag());
   $('bDel').hidden = store.list.length < 2; resetDel();
   $('bDisc').hidden = !ch;
   $('settings').hidden = false; $('settings').scrollTop = 0;
@@ -522,7 +564,7 @@ $('bDisc').addEventListener('click', () => { $('settings').hidden = true; render
 document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => { b.closest('.panel').hidden = true; render(); }));
 $('bConnect').addEventListener('click', () => connect(false));
 $('bPick').addEventListener('click', () => connect(true));
-$('bSkip').addEventListener('click', () => { attempt++; $('link').hidden = true; });
+$('bSkip').addEventListener('click', () => { attempt++; $('link').hidden = true; setTimeout(maybeCal, 50); });
 document.addEventListener('touchstart', () => {}, {passive: true});
 document.addEventListener('gesturestart', e => e.preventDefault());
 document.addEventListener('contextmenu', e => e.preventDefault());
