@@ -86,13 +86,13 @@ const COLORS = {
 };
 function newProfile(name) {
   const m = k => ({name: 'Motor ' + k, max: 100, rev: false, spring: false});
-  return {name, flip: false, motors: {A: m('A'), B: m('B'), C: m('C')}, lights: [1, 2, 3, 4, 5, 6].map(i => 'Svetlo ' + i)};
+  return {name, flip: false, link: false, motors: {A: m('A'), B: m('B'), C: m('C')}, lights: [1, 2, 3, 4, 5, 6].map(i => 'Svetlo ' + i)};
 }
 const text = (v, max, def) => typeof v === 'string' && v.trim() ? v.slice(0, max) : def;
 function clean(raw) {
   const p = newProfile(text(raw && raw.name, 18, 'Môj model'));
   if (!raw) return p;
-  p.flip = raw.flip === true;
+  p.flip = raw.flip === true; p.link = raw.link === true;
   for (const k of 'ABC') {
     const s = raw.motors && raw.motors[k];
     if (!s) continue;
@@ -166,14 +166,15 @@ function stopMotor(k) {
   clearTimeout(release[k]);
   release[k] = setTimeout(() => { if (!val[k]) push(lo, k, direct(PORT[k], 0)); }, 400);
 }
+// prepojené A+B sa správajú ako jeden motor
+const pair = k => k !== 'C' && prof().link ? ['A', 'B'] : [k];
 function setMotor(k, v) {
   v = clamp(Math.round(v), -100, 100);
   if (Math.abs(v) < 6) v = 0;
-  if (v === val[k]) return;
-  val[k] = v; drawMotor(k); sendMotor(k);
+  for (const m of pair(k)) if (val[m] !== v) { val[m] = v; drawMotor(m); sendMotor(m); }
 }
 const drag = {};
-function halt(k) { drag[k] = null; val[k] = 0; drawMotor(k); stopMotor(k); }
+function halt(k) { for (const m of pair(k)) { drag[m] = null; val[m] = 0; drawMotor(m); stopMotor(m); } }
 function stopAll() { halt('A'); halt('B'); halt('C'); }
 function setLight(i, on) { lit[i] = on; touched.add(i); drawLight(i); push(lo, 'L' + i, direct(LIGHT, 1 << i, on ? 100 : 0)); }
 
@@ -339,7 +340,7 @@ document.addEventListener('pointerdown', e => {
   if (cal) { calTap(e); return; }
   const q = point(e), z = find(q);
   if (!z) return;
-  if (z.k) { if (drag[z.k] == null) { drag[z.k] = e.pointerId; held.set(e.pointerId, z); slide(z.k, q); } return; }
+  if (z.k) { if (pair(z.k).every(m => drag[m] == null)) { drag[z.k] = e.pointerId; held.set(e.pointerId, z); slide(z.k, q); } return; }
   held.set(e.pointerId, z); z.e.classList.add('down');
   if (z.press) z.press();
 });
@@ -347,7 +348,7 @@ window.addEventListener('pointermove', e => { const z = held.get(e.pointerId); i
 function lift(e) {
   const z = held.get(e.pointerId); if (!z) return;
   held.delete(e.pointerId);
-  if (z.k) { if (drag[z.k] === e.pointerId) { drag[z.k] = null; if (prof().motors[z.k].spring) halt(z.k); } return; }
+  if (z.k) { if (drag[z.k] === e.pointerId) { drag[z.k] = null; if (pair(z.k).some(m => prof().motors[m].spring)) halt(z.k); } return; }
   z.e.classList.remove('down');
   if (z.tap && e.type === 'pointerup' && find(point(e)) === z) z.tap();
 }
@@ -450,7 +451,7 @@ function render() {
     el('path', {d: `M${X(mid - gap)} ${F}V92H${X(272)}V106M${X(mid + gap)} ${F}H${X(253)}V122H${X(289)}V110M${X(mid)} ${B}H${X(253)}V256H${X(270)}`}, w);
     el('path', {d: `M${X(xl + 40)} 289H${X(230)}V243H${X(246)}`, stroke: COLORS[m ? right : left].mid}, w);
   }
-  drawHub(left, right);
+  drawHub(left, right); buildLink(left, right);
   buildMotor(left, xl); buildMotor(right, xr); buildMotor('C', 0);
   // svetlá: pri otočenej jednotke je poradie zrkadlové
   const order = p.flip ? [3, 2, 1, 0, 5, 4] : [0, 1, 2, 3, 4, 5];
@@ -473,7 +474,25 @@ function drawHub(left, right) {
   [306, 323, 357, 374].forEach(x => hole(x, 113));
   rect(h, 309, 132, 62, 120, 6, '#2C2F32'); rect(h, 311, 130, 58, 118, 6, 'url(#gD)', {stroke: '#878787', 'stroke-width': .6});
   [137, 146, 236].forEach(y => rect(h, 320, y, 40, 5, 2.5, '#33373A'));
-  label(h, 298, 248, 13, COLORS[left].ink, left); label(h, 382, 248, 13, COLORS[right].ink, right); label(h, 340, 127, 13, COLORS.C.ink, 'C');
+  label(h, 298, 214, 13, COLORS[left].ink, left); label(h, 382, 214, 13, COLORS[right].ink, right); label(h, 340, 127, 13, COLORS.C.ink, 'C');
+}
+function buildLink(left, right) {
+  const on = prof().link, a = COLORS[left], b = COLORS[right];
+  const g = el('g', {role: 'button', tabindex: 0, id: 'link-ab', 'aria-label': 'Prepojiť motory A a B', 'aria-pressed': on}, svg);
+  rect(g, 264, 235, 152, 16, 8, '#1B1E20');
+  const o = on ? {} : {opacity: .55}, len = on ? 76 : 30;
+  rect(g, 264, 238, len, 10, 5, a.mid, o); rect(g, 416 - len, 238, len, 10, 5, b.mid, o);
+  rect(g, 300, 224, 80, 42, 13, '#08090A');
+  const c = el('g', {class: 'cap'}, g), W = '#FFFFFF';
+  rect(c, 300, 219, 80, 42, 13, on ? 'url(#gC)' : 'url(#gOff)', {stroke: on ? '#9FE1CB' : '#878787'});
+  if (on) rect(c, 320, 237.5, 40, 5, 2, W); else { rect(c, 320, 237.5, 12, 5, 2, W); rect(c, 348, 237.5, 12, 5, 2, W); }
+  rect(c, 310, 226, 12, 28, 4, '#15181B', {stroke: on ? W : a.light, 'stroke-width': 2.5});
+  rect(c, 358, 226, 12, 28, 4, '#15181B', {stroke: on ? W : b.light, 'stroke-width': 2.5});
+  const flip = () => {
+    halt('A'); halt('B'); prof().link = !prof().link; save(); render();
+    toast(prof().link ? 'Motory A a B idú spolu' : 'Motory A a B idú každý zvlášť');
+  };
+  press(g, flip); zone(g, 292, 211, 388, 265.9, {press: flip});
 }
 function buildMotor(k, x) {
   const v = k !== 'C', s = prof().motors[k], c = COLORS[k];
