@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Test jednotky</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;padding:16px 16px 96px;background:#15181b;color:#efefef;font:16px/1.45 -apple-system,system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+main{max-width:560px;margin:auto}
+h1{font-size:22px;margin:0 0 4px}
+h2{font-size:17px;margin:0 0 6px}
+p{margin:0 0 10px;color:#b9bec1;font-size:14px}
+section{background:#1f2326;border:1px solid #3a3f43;border-radius:14px;padding:14px;margin-top:14px}
+button,select{font:inherit;color:#fff;border:0;border-radius:10px;min-height:46px;padding:8px 12px;background:#4a4e52;box-shadow:0 4px 0 #0b0d0e;touch-action:manipulation}
+button:active{transform:translateY(3px);box-shadow:0 1px 0 #0b0d0e}
+select{width:100%;box-shadow:none;background:#2c3034}
+.row{display:grid;grid-template-columns:52px 1fr 1fr 1.6fr;gap:8px;align-items:center;margin-bottom:12px}
+.light{grid-template-columns:1fr 1.6fr}
+.on{background:#fac775;color:#412402}
+.blue{background:#185fa5}.orange{background:#b0441f}.green{background:#0f6e56}
+.wide{width:100%}
+#stop{position:fixed;left:16px;right:16px;bottom:max(16px,env(safe-area-inset-bottom));background:#c93534;font-weight:600;font-size:18px;min-height:56px;z-index:2}
+#status{font-weight:600;color:#fac775}
+#log{height:190px;overflow:auto;background:#0b0d0e;border-radius:8px;padding:8px;font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-word;-webkit-user-select:text;user-select:text}
+#out{width:100%;height:180px;margin-top:10px;background:#0b0d0e;color:#efefef;border:1px solid #3a3f43;border-radius:8px;padding:8px;font:13px/1.5 ui-monospace,Menlo,monospace;-webkit-user-select:text;user-select:text}
+</style>
+</head>
+<body>
+<main>
+<h1>Test jednotky</h1>
+<p>Stav: <span id="status" aria-live="polite">nepripojené</span></p>
+
+<section>
+<h2>1. Pripojenie</h2>
+<p>Zatvor CONTROL+, stlač zelené tlačidlo na jednotke a ťukni na Pripojiť. Auto podlož, aby sa kolesá nedotýkali zeme.</p>
+<button id="connect" class="wide green">Pripojiť</button>
+<button id="disconnect" class="wide" style="margin-top:12px">Odpojiť</button>
+</section>
+
+<section>
+<h2>2. Svetlá</h2>
+<p>Zapínaj ich po jednom. Pri každom vyber, ktoré miesto sa rozsvietilo. Pri pohľade zhora, predok auta hore.</p>
+<div id="lights"></div>
+<button id="allOff" class="wide">Všetky svetlá vypnúť</button>
+</section>
+
+<section>
+<h2>3. Motory</h2>
+<p>Každé ťuknutie motor na okamih otočí a potom ho zastaví. Vyber, čo sa pohlo.</p>
+<div id="motors"></div>
+</section>
+
+<section>
+<h2>4. Výpadok spojenia</h2>
+<p>Motor A sa pomaly roztočí a po 2 sekundách sa spojenie zámerne ukončí. Sleduj, či motor zastane sám. Ak nie, vypni jednotku zeleným tlačidlom.</p>
+<button id="drop" class="wide orange">Spustiť skúšku výpadku</button>
+<label style="display:block;margin-top:14px">Výsledok
+<select id="dropResult"><option>neskúšané</option><option>motor zastal hneď</option><option>motor zastal do pár sekúnd</option><option>motor bežal ďalej</option></select></label>
+</section>
+
+<section>
+<h2>5. Výsledok</h2>
+<button id="copy" class="wide blue">Pripraviť a skopírovať výsledok</button>
+<textarea id="out" readonly aria-label="Výsledok testu"></textarea>
+</section>
+
+<section>
+<h2>Záznam</h2>
+<div id="log"></div>
+</section>
+</main>
+<button id="stop">STOP VŠETKO</button>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const SERVICE = '00001623-1212-efde-1623-785feabcd123';
+const CHAR = '00001624-1212-efde-1623-785feabcd123';
+const LIGHT_PORT = 0x35;
+const MOTORS = [
+  {k: 'A', port: 0x32, power: 30, ms: 700, cls: 'blue'},
+  {k: 'B', port: 0x33, power: 30, ms: 700, cls: 'orange'},
+  {k: 'C', port: 0x34, power: 25, ms: 250, cls: 'green'}
+];
+// Len tieto porty smie stránka ovládať. Zápis na porty senzorov (0x38+) jednotku zasekne.
+const ALLOWED = new Set([0x32, 0x33, 0x34, 0x35]);
+
+let device = null, ch = null, busy = false, queue = [], ports = {}, errors = [], battery = null, tryNo = 0;
+const lit = [false, false, false, false, false, false];
+const hex = a => [...a].map(b => b.toString(16).padStart(2, '0')).join(' ');
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+function log(s) {
+  const l = $('log');
+  l.textContent += new Date().toLocaleTimeString('sk') + '  ' + s + '\n';
+  l.scrollTop = l.scrollHeight;
+}
+function status(s) { $('status').textContent = s; }
+
+async function writeRaw(bytes) {
+  const data = new Uint8Array(bytes);
+  if (ch.properties && ch.properties.write === false && ch.writeValueWithoutResponse) return ch.writeValueWithoutResponse(data);
+  if (ch.writeValueWithResponse) return ch.writeValueWithResponse(data);
+  return ch.writeValue(data);
+}
+async function pump() {
+  if (busy) return;
+  busy = true;
+  while (queue.length && ch) {
+    const item = queue.shift();
+    try { await writeRaw(item.bytes); log('> ' + hex(item.bytes)); }
+    catch (e) { log('Chyba zápisu: ' + e.message); }
+    item.done();
+  }
+  queue.splice(0).forEach(i => i.done());
+  busy = false;
+}
+function send(bytes) {
+  if (!ch) { log('Najprv sa pripoj.'); return Promise.resolve(); }
+  return new Promise(done => { queue.push({bytes, done}); pump(); });
+}
+function output(port, payload) {
+  if (!ALLOWED.has(port)) return Promise.resolve();
+  const b = [0, 0, 0x81, port, 0x11, 0x51, 0x00, ...payload];
+  b[0] = b.length;
+  return send(b);
+}
+const motor = (m, power) => output(m.port, [power & 0xff]);
+
+let runId = 0;
+function stopAll() {
+  runId++;
+  queue.splice(0).forEach(i => i.done());
+  if (!ch) return Promise.resolve();
+  // 127 = brzda, 0 = uvoľnenie
+  MOTORS.forEach(m => motor(m, 127));
+  return Promise.all(MOTORS.map(m => motor(m, 0)));
+}
+async function pulse(m, dir) {
+  const id = ++runId;
+  await motor(m, m.power * dir);
+  await wait(m.ms);
+  if (id !== runId) { if (ch) motor(m, 0); return; }
+  await motor(m, 127);
+  await motor(m, 0);
+}
+
+function onNotify(e) {
+  const v = e.target.value, b = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+  if (b[2] === 0x04 && b[4] === 1) ports[b[3]] = b[5] | b[6] << 8;
+  if (b[2] === 0x01 && b[3] === 0x06) { battery = b[5]; status('pripojené, batéria ' + battery + ' %'); }
+  if (b[2] === 0x05) { errors.push(hex(b)); log('Jednotka odmietla príkaz: ' + hex(b)); return; }
+  log('< ' + hex(b));
+}
+function onDisconnect() {
+  ch = null; runId++;
+  queue.splice(0).forEach(i => i.done());
+  lit.fill(false); drawLights();
+  status('odpojené'); log('Spojenie skončilo.');
+}
+
+async function connect() {
+  if (!navigator.bluetooth) {
+    status('tento prehliadač nevie Bluetooth, otvor stránku v Bluefy');
+    return;
+  }
+  if (ch) { log('Už je pripojené.'); return; }
+  const options = [
+    {filters: [{services: [SERVICE]}]},
+    {filters: [{namePrefix: 'Technic'}], optionalServices: [SERVICE]},
+    {acceptAllDevices: true, optionalServices: [SERVICE]}
+  ];
+  try {
+    status('hľadám jednotku');
+    device = await navigator.bluetooth.requestDevice(options[tryNo % options.length]);
+  } catch (e) {
+    tryNo++;
+    status('jednotka nevybraná, ťukni na Pripojiť znova');
+    log('Výber zlyhal: ' + e.message);
+    return;
+  }
+  try {
+    status('pripájam');
+    device.removeEventListener('gattserverdisconnected', onDisconnect);
+    device.addEventListener('gattserverdisconnected', onDisconnect);
+    const server = await device.gatt.connect();
+    const service = await server.getPrimaryService(SERVICE);
+    const c = await service.getCharacteristic(CHAR);
+    c.addEventListener('characteristicvaluechanged', onNotify);
+    ports = {}; errors = [];
+    await c.startNotifications();
+    ch = c;
+    status('pripojené');
+    log('Pripojené: ' + (device.name || 'bez názvu'));
+    await send([0x05, 0x00, 0x01, 0x06, 0x05]);
+    await stopAll();
+  } catch (e) {
+    ch = null;
+    status('pripojenie zlyhalo, skús znova');
+    log('Pripojenie: ' + e.message);
+    try { device.gatt.disconnect(); } catch (_) {}
+  }
+}
+async function disconnect() {
+  if (!ch) return;
+  await stopAll();
+  await send([0x04, 0x00, 0x02, 0x02]); // korektné ukončenie relácie
+  await wait(400);
+  if (device && device.gatt.connected) device.gatt.disconnect();
+}
+
+const LP = ['nevybrané', 'predné 1. zľava', 'predné 2. zľava', 'predné 3. zľava', 'predné 4. zľava', 'zadné ľavé', 'zadné pravé', 'nesvieti nič', 'svieti ich viac naraz', 'svieti, ale nevidím kde'];
+const MP = ['nevybrané', 'ľavé zadné koleso', 'pravé zadné koleso', 'riadenie vpredu', 'nič sa nepohlo', 'niečo iné'];
+function picker(id, list, label) {
+  const s = document.createElement('select');
+  s.id = id; s.setAttribute('aria-label', label);
+  list.forEach(t => s.add(new Option(t, t)));
+  return s;
+}
+function btn(text, cls, fn) {
+  const b = document.createElement('button');
+  b.textContent = text; b.className = cls; b.addEventListener('click', fn);
+  return b;
+}
+for (let i = 0; i < 6; i++) {
+  const r = document.createElement('div'); r.className = 'row light';
+  const b = btn('Svetlo ' + (i + 1), '', () => {
+    if (!ch) { log('Najprv sa pripoj.'); return; }
+    lit[i] = !lit[i]; drawLights();
+    output(LIGHT_PORT, [1 << i, lit[i] ? 100 : 0]);
+  });
+  b.id = 'l' + i;
+  r.append(b, picker('lp' + i, LP, 'Miesto svetla ' + (i + 1)));
+  $('lights').append(r);
+}
+function drawLights() {
+  lit.forEach((v, i) => { const b = $('l' + i); b.classList.toggle('on', v); b.setAttribute('aria-pressed', v); });
+}
+MOTORS.forEach(m => {
+  const r = document.createElement('div'); r.className = 'row';
+  const n = document.createElement('strong'); n.textContent = m.k; n.style.textAlign = 'center';
+  r.append(n, btn('+', m.cls, () => pulse(m, 1)), btn('−', m.cls, () => pulse(m, -1)), picker('mp' + m.k, MP, 'Čo pohol motor ' + m.k));
+  const d = picker('md' + m.k, ['Smer pri +: nevybrané', 'Smer pri +: dopredu', 'Smer pri +: dozadu', 'Smer pri +: doľava', 'Smer pri +: doprava'], 'Smer motora ' + m.k);
+  d.style.gridColumn = '2 / -1';
+  r.append(d);
+  $('motors').append(r);
+});
+
+$('connect').addEventListener('click', connect);
+$('disconnect').addEventListener('click', disconnect);
+$('stop').addEventListener('click', stopAll);
+$('allOff').addEventListener('click', () => { lit.fill(false); drawLights(); output(LIGHT_PORT, [0x3f, 0]); });
+$('drop').addEventListener('click', async () => {
+  if (!ch) { log('Najprv sa pripoj.'); return; }
+  const id = ++runId;
+  log('Skúška výpadku: motor A beží.');
+  await motor(MOTORS[0], 25);
+  await wait(2000);
+  if (id !== runId || !device) return;
+  log('Ukončujem spojenie bez príkazu STOP.');
+  device.gatt.disconnect();
+});
+$('copy').addEventListener('click', async () => {
+  const lines = ['VÝSLEDOK TESTU JEDNOTKY', 'Batéria: ' + (battery ?? '?') + ' %'];
+  for (let i = 0; i < 6; i++) lines.push('Svetlo ' + (i + 1) + ': ' + $('lp' + i).value);
+  MOTORS.forEach(m => lines.push('Motor ' + m.k + ': ' + $('mp' + m.k).value + '; ' + $('md' + m.k).value));
+  lines.push('Výpadok: ' + $('dropResult').value);
+  lines.push('Porty: ' + (Object.entries(ports).map(([p, t]) => (+p).toString(16) + '=' + t.toString(16)).join(', ') || 'nenahlásené'));
+  lines.push('Chyby: ' + (errors.join(' | ') || 'žiadne'));
+  $('out').value = lines.join('\n');
+  try { await navigator.clipboard.writeText($('out').value); $('copy').textContent = 'Skopírované'; }
+  catch (_) { $('copy').textContent = 'Skopíruj text nižšie ručne'; }
+  setTimeout(() => { $('copy').textContent = 'Pripraviť a skopírovať výsledok'; }, 2500);
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopAll(); });
+window.addEventListener('pagehide', stopAll);
+if (!navigator.bluetooth) status('tento prehliadač nevie Bluetooth, otvor stránku v Bluefy');
+</script>
+</body>
+</html>
