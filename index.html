@@ -87,7 +87,7 @@ const COLORS = {
 };
 const PERIOD = {slow: 1400, fast: 500};   // blikanie: trvanie jedného cyklu v ms
 function newProfile(name) {
-  const m = k => ({name: 'Motor ' + k, max: 100, rev: false, spring: false});
+  const m = k => ({name: 'Motor ' + k, max: 100, rev: false, spring: false, ramp: 0});
   return {name, flip: false, link: false, motors: {A: m('A'), B: m('B'), C: m('C')}, lights: [1, 2, 3, 4, 5, 6].map(i => 'Svetlo ' + i), lamp: [0, 0, 0, 0, 0, 0].map(() => ({bright: 100, mode: 'on', fade: false}))};
 }
 const text = (v, max, def) => typeof v === 'string' && v.trim() ? v.slice(0, max) : def;
@@ -98,7 +98,7 @@ function clean(raw) {
   for (const k of 'ABC') {
     const s = raw.motors && raw.motors[k];
     if (!s) continue;
-    p.motors[k] = {name: text(s.name, 12, 'Motor ' + k), max: clamp(Math.round(+s.max) || 100, 20, 100), rev: s.rev === true, spring: s.spring === true};
+    p.motors[k] = {name: text(s.name, 12, 'Motor ' + k), max: clamp(Math.round(+s.max) || 100, 20, 100), rev: s.rev === true, spring: s.spring === true, ramp: clamp(+s.ramp || 0, 0, 5)};
   }
   p.lamp = p.lamp.map((d, i) => {
     const o = (raw.lamp && raw.lamp[i]) || d;
@@ -164,7 +164,7 @@ function push(q, key, bytes) {
   q.set(key, bytes); pump();
 }
 function sendMotor(k) {
-  const s = prof().motors[k], v = val[k];
+  const s = prof().motors[k], v = act[k];
   if (!v) { stopMotor(k); return; }
   let p = Math.round(v * s.max / 100) || Math.sign(v);
   if (s.rev) p = -p;
@@ -174,17 +174,33 @@ const release = {};
 function stopMotor(k) {
   push(hi, k, direct(PORT[k], BRAKE));
   clearTimeout(release[k]);
-  release[k] = setTimeout(() => { if (!val[k]) push(lo, k, direct(PORT[k], 0)); }, 400);
+  release[k] = setTimeout(() => { if (!act[k]) push(lo, k, direct(PORT[k], 0)); }, 400);
 }
 // prepojené A+B sa správajú ako jeden motor
 const pair = k => k !== 'C' && prof().link ? ['A', 'B'] : [k];
+// Plynulý rozbeh: val = čo ukazuje posuvník, act = čo práve dostáva motor. STOP ide vždy hneď.
+const act = {A: 0, B: 0, C: 0};
+const rampOf = k => Math.max(...pair(k).map(m => prof().motors[m].ramp)); // spojené motory sa rozbiehajú rovnako
+let lastRamp = performance.now();
+setInterval(() => {
+  const now = performance.now(), dt = Math.min(200, now - lastRamp) / 1000; lastRamp = now;
+  for (const k of 'ABC') {
+    const t = val[k], a = act[k]; if (t === a) continue;
+    const T = rampOf(k), slow = a !== 0 && (Math.sign(t) !== Math.sign(a) || Math.abs(t) < Math.abs(a));
+    const goal = slow && t * a <= 0 ? 0 : t;            // zmena smeru ide vždy cez nulu
+    const d = T ? dt * 100 / T * (slow ? 2 : 1) : 200;  // spomaľuje dvakrát rýchlejšie, než zrýchľuje
+    let n = a < goal ? Math.min(goal, a + d) : Math.max(goal, a - d);
+    if (!a && Math.abs(n) < 10) n = Math.sign(t) * Math.min(10, Math.abs(t)); // pri slabšom výkone by sa ani nepohol
+    act[k] = n; sendMotor(k);
+  }
+}, 50);
 function setMotor(k, v) {
   v = clamp(Math.round(v), -100, 100);
   if (Math.abs(v) < 6) v = 0;
-  for (const m of pair(k)) if (val[m] !== v) { val[m] = v; drawMotor(m); sendMotor(m); }
+  for (const m of pair(k)) if (val[m] !== v) { val[m] = v; drawMotor(m); if (!rampOf(m)) { act[m] = v; sendMotor(m); } }
 }
 const drag = {};
-function halt(k) { for (const m of pair(k)) { drag[m] = null; val[m] = 0; drawMotor(m); stopMotor(m); } }
+function halt(k) { for (const m of pair(k)) { drag[m] = null; val[m] = act[m] = 0; drawMotor(m); stopMotor(m); } }
 function stopAll() { halt('A'); halt('B'); halt('C'); }
 // Svetlá: glow = priebeh rozsvietenia 0..1, sent = jas, ktorý jednotka naposledy potvrdila
 const glow = [0, 0, 0, 0, 0, 0], sent = [0, 0, 0, 0, 0, 0], beat = {slow: 0, fast: 0};
@@ -222,7 +238,7 @@ function setLight(i, on) {
 // po pripojení ešte raz potvrdí vypnutie všetkého, čo medzitým nikto nezapol
 function allOff() {
   if (!ch) return;
-  for (const k of 'ABC') if (!val[k]) push(lo, k, direct(PORT[k], 0));
+  for (const k of 'ABC') if (!val[k] && !act[k]) push(lo, k, direct(PORT[k], 0));
   const mask = lit.reduce((m, on, i) => on || touched.has(i) ? m : m | 1 << i, 0);
   if (mask) push(lo, 'off', direct(LIGHT, mask, 0));
 }
@@ -245,7 +261,7 @@ function note(dir, b) {
 let tick = 0;
 setInterval(() => {
   if (!ch) return;
-  for (const k of 'ABC') if (val[k] && !lo.has(k) && !hi.has(k)) sendMotor(k); // obnova príkazu, motor drží rýchlosť
+  for (const k of 'ABC') if (act[k] && !lo.has(k) && !hi.has(k)) sendMotor(k); // obnova príkazu, motor drží rýchlosť
   if (++tick % 10 === 0) push(lo, 'bat', [5, 0, 1, 6, 5]);
 }, 1000);
 
@@ -630,6 +646,10 @@ function openSettings() {
     const l = add(c, 'label', '', 'Maximálna rýchlosť: '), n = add(l, 'span', '', m.max + ' %'), r = add(l, 'input');
     r.type = 'range'; r.min = 20; r.max = 100; r.step = 5; r.value = m.max;
     r.addEventListener('input', () => { m.max = +r.value; n.textContent = m.max + ' %'; save(); });
+    const show = v => v ? String(v).replace('.', ',') + ' s' : 'vypnutý';
+    const q = add(c, 'label', '', 'Plynulý rozbeh: '), qn = add(q, 'span', '', show(m.ramp)), qr = add(q, 'input');
+    qr.type = 'range'; qr.min = 0; qr.max = 5; qr.step = .5; qr.value = m.ramp;
+    qr.addEventListener('input', () => { m.ramp = +qr.value; qn.textContent = show(m.ramp); save(); });
     check(c, 'Obrátiť smer', m.rev, v => { m.rev = v; });
     check(c, 'Po pustení na nulu', m.spring, v => { m.spring = v; });
   }
