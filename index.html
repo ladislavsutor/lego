@@ -182,6 +182,16 @@ function allOff() {
   const mask = lit.reduce((m, on, i) => on ? m : m | 1 << i, 0);
   if (mask) push(lo, 'off', direct(LIGHT, mask, 0));
 }
+// Jednotka po pripojení sama slabo rozsvieti svetlá a holé „vypnúť“ ignoruje. Zaberie až zapnúť a potom vypnúť.
+async function idle(c) { while (ch === c && (hi.size || lo.size || pumping)) await wait(20); }
+async function darken(c) {
+  allOff(); await idle(c);
+  for (const level of [100, 0]) {
+    if (ch !== c) return;
+    lit.forEach((on, i) => { if (!on) push(lo, 'L' + i, direct(LIGHT, 1 << i, level)); });
+    await idle(c); await wait(150);
+  }
+}
 let tick = 0;
 setInterval(() => {
   if (!ch) return;
@@ -245,7 +255,7 @@ async function connect(pick) {
     push(lo, 'bat', [5, 0, 1, 6, 5]);
     $('link').hidden = true;
     awake(); maybeCal();
-    setTimeout(allOff, 700); setTimeout(allOff, 1800);
+    setTimeout(() => { darken(c); }, 500);
   } catch (_) {
     if (id !== attempt) return;
     attempt++;
@@ -311,7 +321,7 @@ function point(e) {
 }
 const find = q => zones.find(z => q.x >= z.x0 && q.x <= z.x1 && q.y >= z.y0 && q.y <= z.y1);
 const held = new Map();
-const slide = (k, q) => setMotor(k, k !== 'C' ? (170 - q.y) / .66 : (q.x - 304) / .62);
+const slide = (k, q) => setMotor(k, k !== 'C' ? (170 - q.y) / .66 : (q.x - CX) / CK);
 // na celom dokumente: posunutý dotyk môže byť nahlásený aj mimo kresby
 document.addEventListener('touchstart', e => { if (!panelOpen()) e.preventDefault(); }, {passive: false});
 document.addEventListener('pointerdown', e => {
@@ -390,6 +400,7 @@ function redButton(x, y, w, h, s, name, size, fn, z) {
   press(b, fn);
   zone(b, ...z, {press: fn});
 }
+const CX = 297, CK = 1.36;   // stred a dĺžka dráhy posuvníka C
 const knob = {}, bulb = [];
 let batFill, offline;
 
@@ -449,31 +460,31 @@ function drawHub(left, right) {
 }
 function buildMotor(k, x) {
   const v = k !== 'C', s = prof().motors[k], c = COLORS[k];
-  if (v) label(svg, x, 66, 15, c.light, s.name, 100); else label(svg, 208, 69, 15, c.light, s.name, 100, 'end');
+  if (v) label(svg, x, 66, 15, c.light, s.name, 100); else label(svg, CX, 36, 15, c.light, s.name, 100);
   const g = el('g', {role: 'slider', tabindex: 0, 'aria-label': s.name, 'aria-valuemin': -100, 'aria-valuemax': 100, 'aria-orientation': v ? 'vertical' : 'horizontal'}, svg);
   g.style.touchAction = 'none';
   if (v) {
     rect(g, x - 36, 78, 72, 184, 12, '#24282B', {stroke: '#4A4E52'}); rect(g, x - 6, 96, 12, 148, 6, '#08090A', {stroke: '#5E5E5E', 'stroke-width': .8});
     for (let i = 0; i < 9; i++) [-26, 16].forEach(o => rect(g, x + o, 103.5 + i * 16.5, 10, i === 4 ? 2 : 1, 0, i === 4 ? '#EFEFEF' : '#878787'));
   } else {
-    rect(g, 216, 46, 176, 36, 12, '#24282B', {stroke: '#4A4E52'}); rect(g, 232, 58, 144, 12, 6, '#08090A', {stroke: '#5E5E5E', 'stroke-width': .8});
-    rect(g, 303, 49, 2, 30, 0, '#878787');
+    rect(g, 126, 44, 342, 40, 12, '#24282B', {stroke: '#4A4E52'}); rect(g, 142, 58, 310, 12, 6, '#08090A', {stroke: '#5E5E5E', 'stroke-width': .8});
+    for (let i = 0; i < 9; i++) [47, 74].forEach(y => rect(g, CX - .5 + (i - 4) * CK * 25, y, i === 4 ? 2 : 1, 7, 0, i === 4 ? '#EFEFEF' : '#878787'));
   }
-  const w = v ? 60 : 40, h = v ? 32 : 28, t = el('g', {}, g);
+  const w = v ? 60 : 54, h = 32, t = el('g', {}, g);
   rect(t, -w / 2, -h / 2 + 5, w, h, 8, c.edge); rect(t, -w / 2, -h / 2, w, h, 8, `url(#g${k})`); rect(t, -w / 2 + 5, -h / 2 + 3, w - 10, 5, 2.5, '#FFFFFF', {opacity: .35});
   knob[k] = {g, t, n: label(t, 0, 6, 15, '#FFFFFF', '0'), x, v};
   drawMotor(k);
-  if (v) zone(g, x < 340 ? -40 : 562, 72, x < 340 ? 118 : 720, 266, {k}); else zone(g, 200, 42, 397, 90, {k});
+  if (v) zone(g, x < 340 ? -40 : 562, 72, x < 340 ? 118 : 720, 266, {k}); else zone(g, 116, 40, 475, 89, {k});
   g.addEventListener('keydown', e => {
     const d = {ArrowUp: 10, ArrowRight: 10, ArrowDown: -10, ArrowLeft: -10}[e.key];
     if (d) { e.preventDefault(); setMotor(k, val[k] + d); }
   });
-  if (v) redButton(x - 36, 272, 72, 38, 'STOP', 'Stop ' + s.name, 15, () => halt(k), x < 340 ? [-40, 267, 118, 345] : [562, 267, 720, 345]); else redButton(402, 46, 60, 32, 'STOP', 'Stop ' + s.name, 15, () => halt(k), [398, 40, 472, 88]);
+  if (v) redButton(x - 36, 272, 72, 38, 'STOP', 'Stop ' + s.name, 15, () => halt(k), x < 340 ? [-40, 267, 118, 345] : [562, 267, 720, 345]); else redButton(480, 45, 68, 34, 'STOP', 'Stop ' + s.name, 15, () => halt(k), [476, 41, 560, 89]);
 }
 function drawMotor(k) {
   const o = knob[k]; if (!o) return;
   const v = val[k];
-  o.t.setAttribute('transform', o.v ? `translate(${o.x} ${170 - v * .66})` : `translate(${304 + v * .62} 62)`);
+  o.t.setAttribute('transform', o.v ? `translate(${o.x} ${170 - v * .66})` : `translate(${CX + v * CK} 62)`);
   o.n.textContent = v; o.g.setAttribute('aria-valuenow', v);
 }
 function buildLight(i, [x, y, sx, sy]) {
